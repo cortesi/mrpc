@@ -97,16 +97,14 @@ impl Message {
 
     /// Creates a Message from a MessagePack-RPC compatible Value.
     pub fn from_value(value: Value) -> Result<Self> {
-        let array = match value {
-            Value::Array(array) => array,
-            _ => return Err(RpcError::Protocol(ProtocolError::InvalidMessageFormat)),
+        let Value::Array(mut fields) = value else {
+            return Err(RpcError::Protocol(ProtocolError::InvalidMessageFormat));
         };
-
-        let Some((message_type, fields)) = array.split_first() else {
+        if fields.is_empty() {
             return Err(RpcError::Protocol(ProtocolError::EmptyMessageArray));
-        };
+        }
 
-        match parse_message_type(message_type)? {
+        match parse_message_type(&fields.remove(0))? {
             REQUEST_MESSAGE => parse_request(fields),
             RESPONSE_MESSAGE => parse_response(fields),
             NOTIFICATION_MESSAGE => parse_notification(fields),
@@ -148,43 +146,41 @@ fn parse_message_type(value: &Value) -> Result<u64> {
 }
 
 /// Parses a MessagePack-RPC request body.
-fn parse_request(fields: &[Value]) -> Result<Message> {
-    let [id, method, params] = fields else {
+fn parse_request(fields: Vec<Value>) -> Result<Message> {
+    let Ok([id, method, params]) = <[Value; 3]>::try_from(fields) else {
         return Err(RpcError::Protocol(ProtocolError::InvalidMessageLength {
             kind: "request",
         }));
     };
 
     Ok(Message::Request(Request {
-        id: parse_message_id(id, "request")?,
+        id: parse_message_id(&id, "request")?,
         method: parse_method_name(method, "request")?,
         params: parse_params(params, "request")?,
     }))
 }
 
 /// Parses a MessagePack-RPC response body.
-fn parse_response(fields: &[Value]) -> Result<Message> {
-    let [id, error, result] = fields else {
+fn parse_response(fields: Vec<Value>) -> Result<Message> {
+    let Ok([id, error, result]) = <[Value; 3]>::try_from(fields) else {
         return Err(RpcError::Protocol(ProtocolError::InvalidMessageLength {
             kind: "response",
         }));
     };
 
-    let result = if matches!(error, Value::Nil) {
-        Ok(result.clone())
-    } else {
-        Err(error.clone())
-    };
-
     Ok(Message::Response(Response {
-        id: parse_message_id(id, "response")?,
-        result,
+        id: parse_message_id(&id, "response")?,
+        result: if error.is_nil() {
+            Ok(result)
+        } else {
+            Err(error)
+        },
     }))
 }
 
 /// Parses a MessagePack-RPC notification body.
-fn parse_notification(fields: &[Value]) -> Result<Message> {
-    let [method, params] = fields else {
+fn parse_notification(fields: Vec<Value>) -> Result<Message> {
+    let Ok([method, params]) = <[Value; 2]>::try_from(fields) else {
         return Err(RpcError::Protocol(ProtocolError::InvalidMessageLength {
             kind: "notification",
         }));
@@ -197,8 +193,12 @@ fn parse_notification(fields: &[Value]) -> Result<Message> {
 }
 
 /// Parses a method name field from a request or notification.
-fn parse_method_name(value: &Value, context: &'static str) -> Result<String> {
-    value.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+fn parse_method_name(value: Value, context: &'static str) -> Result<String> {
+    let method = match value {
+        Value::String(method) => method.into_str(),
+        _ => None,
+    };
+    method.ok_or_else(|| {
         RpcError::Protocol(ProtocolError::InvalidMessageField {
             kind: context,
             field: "method",
@@ -207,9 +207,9 @@ fn parse_method_name(value: &Value, context: &'static str) -> Result<String> {
 }
 
 /// Parses a parameter list field from a request or notification.
-fn parse_params(value: &Value, context: &'static str) -> Result<Vec<Value>> {
+fn parse_params(value: Value, context: &'static str) -> Result<Vec<Value>> {
     match value {
-        Value::Array(params) => Ok(params.clone()),
+        Value::Array(params) => Ok(params),
         _ => Err(RpcError::Protocol(ProtocolError::InvalidMessageField {
             kind: context,
             field: "params",
