@@ -699,6 +699,10 @@ where
 /// responses, the `Connection` trait is implemented for `()`, and the `Client`
 /// type exposes `send_request` and `send_notification` directly.
 ///
+/// Each incoming request and notification runs in its own task, and nothing
+/// limits how many run at once. A service that a peer could flood must bound
+/// its own work.
+///
 /// Use the `#[async_trait]` attribute from the `async_trait` crate when
 /// implementing this trait to support async methods.
 #[async_trait]

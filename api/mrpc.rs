@@ -49,6 +49,10 @@ use tokio::{
 /// responses, the `Connection` trait is implemented for `()`, and the `Client`
 /// type exposes `send_request` and `send_notification` directly.
 ///
+/// Each incoming request and notification runs in its own task, and nothing
+/// limits how many run at once. A service that a peer could flood must bound
+/// its own work.
+///
 /// Use the `#[async_trait]` attribute from the `async_trait` crate when
 /// implementing this trait to support async methods.
 #[async_trait]
@@ -561,7 +565,8 @@ impl ServerHandle {
     pub fn local_addr(&self) -> crate::Result<SocketAddr>;
 
     /// Signals the server to stop accepting connections and to close its
-    /// active connections.
+    /// active connections at once. Requests that are still running get no
+    /// response.
     pub fn shutdown(&self);
 }
 

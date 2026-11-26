@@ -306,7 +306,8 @@ pub struct ServerHandle {
 
 impl ServerHandle {
     /// Signals the server to stop accepting connections and to close its
-    /// active connections.
+    /// active connections at once. Requests that are still running get no
+    /// response.
     pub fn shutdown(&self) {
         self.shutdown.shutdown();
     }
