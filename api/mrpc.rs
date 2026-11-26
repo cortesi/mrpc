@@ -39,7 +39,6 @@ pub use rmpv::Value;
 use serde_core::{de::DeserializeOwned, ser::Serialize};
 use tokio::{
     io::{async_read::AsyncRead, async_write::AsyncWrite},
-    sync::watch::Sender,
     task::JoinError,
 };
 /// A single Connection in an RPC server or client. For server connections, a
@@ -202,7 +201,7 @@ impl Drop for Client {}
 /// you own and to see how it ends;
 /// [`Client::from_stream`](crate::Client::from_stream) spawns one and manages
 /// it for you. Take a [`sender`](Self::sender) or a
-/// [`shutdown_sender`](Self::shutdown_sender) before [`run`](Self::run)
+/// [`shutdown_handle`](Self::shutdown_handle) before [`run`](Self::run)
 /// consumes the runtime.
 pub struct ConnectionRuntime<S, T: Connection>
 where
@@ -223,8 +222,8 @@ where
     /// Returns a sender for issuing RPC requests and notifications.
     pub fn sender(&self) -> RpcSender;
 
-    /// Returns a shutdown handle for the background reader task.
-    pub fn shutdown_sender(&self) -> Sender<bool>;
+    /// Returns a handle that ends the connection when it requests shutdown.
+    pub fn shutdown_handle(&self) -> ShutdownHandle;
 }
 
 /// Represents the different types of RPC messages: requests, responses, and
@@ -563,6 +562,18 @@ impl From<ServiceError> for Value {}
 
 impl TryFrom<Value> for ServiceError {
     type Error = Value;
+}
+
+/// Requests shutdown of a server accept loop or of a connection.
+///
+/// Clones share one signal. Dropping every handle requests nothing: the
+/// server or connection keeps running.
+#[derive(Clone, Debug)]
+pub struct ShutdownHandle {/* private fields */}
+
+impl ShutdownHandle {
+    /// Requests shutdown. A second request does nothing.
+    pub fn shutdown(&self);
 }
 
 /// Decodes one wire request into a serde-tagged service enum.

@@ -24,6 +24,7 @@ mod connection;
 /// Error types for RPC operations.
 mod error;
 mod message;
+mod shutdown;
 mod transport;
 
 pub use connection::{Connection, ConnectionMaker, ConnectionRuntime, RequestHandle, RpcSender};
@@ -35,4 +36,5 @@ pub use connection::{
 pub use error::*;
 pub use message::*;
 pub use rmpv::Value;
+pub use shutdown::ShutdownHandle;
 pub use transport::*;

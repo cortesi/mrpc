@@ -18,7 +18,6 @@ use tokio::{
     net::{
         TcpListener as TokioTcpListener, TcpStream, UnixListener as TokioUnixListener, UnixStream,
     },
-    sync::watch,
     task::{JoinHandle, JoinSet},
 };
 use tracing::{trace, warn};
@@ -29,6 +28,7 @@ use crate::{
     Connection, ConnectionMaker, RequestHandle, RpcSender, Value,
     connection::{ConnectionMakerFn, ConnectionRuntime},
     error::*,
+    shutdown::{self, ShutdownHandle, ShutdownSignal},
 };
 
 /// A listener that yields bidirectional streams.
@@ -233,11 +233,11 @@ where
             listener,
             local_addr,
         } = listener.ok_or_else(|| RpcError::Protocol(ProtocolError::ListenerNotConfigured))?;
-        let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let task = tokio::spawn(run_listener(listener, connection_maker, shutdown_rx));
+        let (shutdown, signal) = shutdown::channel();
+        let task = tokio::spawn(run_listener(listener, connection_maker, signal));
 
         Ok(ServerHandle {
-            shutdown_tx,
+            shutdown,
             task,
             local_addr,
         })
@@ -278,8 +278,8 @@ where
 /// stop it. Call [`shutdown`](Self::shutdown) first to stop it.
 #[derive(Debug)]
 pub struct ServerHandle {
-    /// Used to signal shutdown to the accept loop.
-    shutdown_tx: watch::Sender<bool>,
+    /// Requests shutdown of the accept loop.
+    shutdown: ShutdownHandle,
     /// Background task running the accept loop.
     task: JoinHandle<Result<()>>,
     /// The bound TCP address, when using a TCP listener.
@@ -290,7 +290,7 @@ impl ServerHandle {
     /// Signals the server to stop accepting connections and to close its
     /// active connections.
     pub fn shutdown(&self) {
-        let _send_result = self.shutdown_tx.send(true);
+        self.shutdown.shutdown();
     }
 
     /// Waits for the server to stop and returns any error.
@@ -315,26 +315,16 @@ impl ServerHandle {
 async fn run_listener<T>(
     listener: Box<dyn Listener<Stream = BoxedStream>>,
     connection_maker: Box<dyn ConnectionMaker<T>>,
-    mut shutdown_rx: watch::Receiver<bool>,
+    mut shutdown: ShutdownSignal,
 ) -> Result<()>
 where
     T: Connection,
 {
     let mut connections = JoinSet::new();
-    // A `ServerHandle` dropped without `shutdown()` closes the channel, and
-    // `changed()` then fails at once on each call. The server keeps running,
-    // so the loop stops polling the channel instead of spinning on it.
-    let mut shutdown_open = true;
 
     loop {
         tokio::select! {
-            changed = shutdown_rx.changed(), if shutdown_open => {
-                match changed {
-                    Ok(()) if *shutdown_rx.borrow() => break,
-                    Ok(()) => {}
-                    Err(_) => shutdown_open = false,
-                }
-            }
+            () = shutdown.requested() => break,
             accepted = listener.accept() => {
                 let stream = accepted?;
                 let connection = connection_maker.make_connection();
@@ -391,8 +381,8 @@ pub struct Client {
     sender: RpcSender,
     /// Handle to the background connection handler task.
     handle: Option<JoinHandle<()>>,
-    /// Used to request shutdown of the background connection handler.
-    shutdown_tx: watch::Sender<bool>,
+    /// Requests shutdown of the background connection handler.
+    shutdown: ShutdownHandle,
 }
 
 impl Client {
@@ -409,14 +399,14 @@ impl Client {
         T: Connection,
     {
         let runtime = ConnectionRuntime::new(stream, service);
-        let shutdown_tx = runtime.shutdown_sender();
+        let shutdown = runtime.shutdown_handle();
         let rpc_sender = runtime.sender();
         let handler_task = tokio::spawn(serve_connection(runtime));
 
         Self {
             sender: rpc_sender,
             handle: Some(handler_task),
-            shutdown_tx,
+            shutdown,
         }
     }
 
@@ -502,7 +492,7 @@ impl Client {
 
     /// Signals the client to stop processing messages and close the connection.
     pub fn shutdown(&self) {
-        let _send_result = self.shutdown_tx.send(true);
+        self.shutdown.shutdown();
     }
 
     /// Shuts down the client and waits for the handler task to complete.

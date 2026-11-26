@@ -27,7 +27,7 @@ use rmpv::{decode::read_value, encode::write_value};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf, split},
-    sync::{Mutex, mpsc, oneshot, watch},
+    sync::{Mutex, mpsc, oneshot},
     task::{JoinError, JoinHandle, JoinSet},
 };
 use tracing::{error, trace, warn};
@@ -35,6 +35,7 @@ use tracing::{error, trace, warn};
 use crate::{
     error::{ProtocolError, Result, RpcError, ServiceError},
     message::*,
+    shutdown::{self, ShutdownHandle, ShutdownSignal},
 };
 
 /// Internal message type for communication between the client API and the
@@ -479,7 +480,7 @@ fn response_error_value(error: RpcError) -> Value {
 /// you own and to see how it ends;
 /// [`Client::from_stream`](crate::Client::from_stream) spawns one and manages
 /// it for you. Take a [`sender`](Self::sender) or a
-/// [`shutdown_sender`](Self::shutdown_sender) before [`run`](Self::run)
+/// [`shutdown_handle`](Self::shutdown_handle) before [`run`](Self::run)
 /// consumes the runtime.
 pub struct ConnectionRuntime<S, T: Connection>
 where
@@ -496,8 +497,8 @@ where
     message_receiver: mpsc::Receiver<Result<Message>>,
     /// Requests and notifications that senders queue for the wire.
     client_receiver: mpsc::Receiver<ClientMessage>,
-    /// Shutdown handle for the background reader loop.
-    shutdown_tx: watch::Sender<bool>,
+    /// Requests shutdown of the background reader loop.
+    shutdown: ShutdownHandle,
 }
 
 impl<S, T> ConnectionRuntime<S, T>
@@ -507,8 +508,8 @@ where
 {
     /// Creates a runtime from a bidirectional stream and connection service.
     pub fn new(stream: S, service: T) -> Self {
-        let (connection, message_receiver) = RpcConnection::new(stream);
-        let shutdown_tx = connection.shutdown_tx.clone();
+        let (shutdown, signal) = shutdown::channel();
+        let (connection, message_receiver) = RpcConnection::new(stream, signal);
         let (sender, client_receiver) = mpsc::channel(100);
 
         Self {
@@ -517,7 +518,7 @@ where
             rpc_sender: RpcSender::new(sender),
             message_receiver,
             client_receiver,
-            shutdown_tx,
+            shutdown,
         }
     }
 
@@ -526,9 +527,9 @@ where
         self.rpc_sender.clone()
     }
 
-    /// Returns a shutdown handle for the background reader task.
-    pub fn shutdown_sender(&self) -> watch::Sender<bool> {
-        self.shutdown_tx.clone()
+    /// Returns a handle that ends the connection when it requests shutdown.
+    pub fn shutdown_handle(&self) -> ShutdownHandle {
+        self.shutdown.clone()
     }
 
     /// Runs the connection handler until the stream closes or shutdown is
@@ -737,9 +738,6 @@ where
     write_half: WriteHalf<S>,
     /// Pending requests awaiting responses.
     pending_requests: HashMap<u32, oneshot::Sender<Result<Value>>>,
-    /// Shutdown sender of the background reader task. Holding it keeps the
-    /// channel open for as long as the reader runs.
-    shutdown_tx: watch::Sender<bool>,
     /// Background task reading and decoding incoming RPC messages.
     read_task: JoinHandle<()>,
 }
@@ -749,17 +747,16 @@ where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     /// Creates a connection over `stream`, and returns it with the receiver of
-    /// the messages that its background reader decodes.
-    fn new(stream: S) -> (Self, mpsc::Receiver<Result<Message>>) {
+    /// the messages that its background reader decodes. The reader stops when
+    /// `shutdown` is requested.
+    fn new(stream: S, shutdown: ShutdownSignal) -> (Self, mpsc::Receiver<Result<Message>>) {
         let (read_half, write_half) = split(stream);
         let (message_sender, message_receiver) = mpsc::channel(1000);
-        let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let read_task = tokio::spawn(read_messages(read_half, message_sender, shutdown_rx));
+        let read_task = tokio::spawn(read_messages(read_half, message_sender, shutdown));
 
         let connection = Self {
             write_half,
             pending_requests: HashMap::new(),
-            shutdown_tx,
             read_task,
         };
         (connection, message_receiver)
@@ -832,19 +829,16 @@ where
 /// Decodes messages from `read_half` into `message_sender` until shutdown is
 /// requested, the receiver closes, or the stream ends or fails. An end or a
 /// failure is sent as the last item.
-///
-/// The owning [`RpcConnection`] holds a shutdown sender and aborts this task
-/// on drop, so `changed()` cannot fail while the loop runs.
 async fn read_messages<R>(
     mut read_half: R,
     message_sender: mpsc::Sender<Result<Message>>,
-    mut shutdown_rx: watch::Receiver<bool>,
+    mut shutdown: ShutdownSignal,
 ) where
     R: AsyncRead + Unpin,
 {
     let mut buffer = BytesMut::with_capacity(8192);
     let error = loop {
-        if *shutdown_rx.borrow() {
+        if shutdown.is_requested() {
             return;
         }
         match try_decode_message(&buffer) {
@@ -856,7 +850,7 @@ async fn read_messages<R>(
             }
             Ok(None) => {
                 tokio::select! {
-                    _ = shutdown_rx.changed() => {}
+                    () = shutdown.requested() => return,
                     read_result = read_half.read_buf(&mut buffer) => match read_result {
                         Ok(0) => break RpcError::Disconnect { source: None },
                         Ok(_) => {}
@@ -933,10 +927,10 @@ mod tests {
     async fn shutdown_ends_the_runtime_cleanly() {
         let (stream, _peer) = duplex(64);
         let runtime = ConnectionRuntime::new(stream, ());
-        let shutdown = runtime.shutdown_sender();
+        let shutdown = runtime.shutdown_handle();
         let runtime_task = tokio::spawn(runtime.run());
 
-        shutdown.send(true).expect("the reader holds a receiver");
+        shutdown.shutdown();
         let result = timeout(Duration::from_secs(1), runtime_task)
             .await
             .expect("runtime ends after shutdown")
@@ -999,7 +993,8 @@ mod tests {
         let sender = runtime.sender();
         let runtime_task = tokio::spawn(runtime.run());
         let server_task = tokio::spawn(async move {
-            let (mut server, mut receiver) = RpcConnection::new(server_stream);
+            let (mut server, mut receiver) =
+                RpcConnection::new(server_stream, shutdown::channel().1);
             let Some(Ok(Message::Request(request))) = receiver.recv().await else {
                 panic!("expected client request");
             };
