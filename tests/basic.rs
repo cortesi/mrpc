@@ -17,7 +17,7 @@ use mrpc::{
     Value,
 };
 use tokio::{
-    io::{DuplexStream, duplex},
+    io::{AsyncReadExt, DuplexStream, duplex},
     sync::{Mutex, oneshot},
     task,
     time::{sleep, timeout},
@@ -264,6 +264,36 @@ async fn test_duplex_transport() -> Result<()> {
     server_handle.shutdown();
     server_handle.join().await?;
     Ok(())
+}
+
+/// Asserts that the other end of `peer` closes without sending anything.
+async fn assert_stream_ends(peer: &mut DuplexStream) {
+    let mut buffer = [0_u8; 1];
+    let read = timeout(Duration::from_secs(1), peer.read(&mut buffer))
+        .await
+        .expect("the stream ends in time")
+        .expect("read from the peer");
+    assert_eq!(read, 0, "peer received data instead of the stream end");
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_client_close_ends_the_stream() -> Result<()> {
+    let (client_stream, mut peer) = duplex(1024);
+    let client = Client::from_stream(client_stream, ());
+
+    timeout(Duration::from_secs(1), client.close())
+        .await
+        .expect("the client closes in time")?;
+    assert_stream_ends(&mut peer).await;
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_dropped_client_ends_the_stream() {
+    let (client_stream, mut peer) = duplex(1024);
+    drop(Client::from_stream(client_stream, ()));
+
+    assert_stream_ends(&mut peer).await;
 }
 
 #[tokio::test]

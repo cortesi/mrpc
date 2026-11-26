@@ -96,6 +96,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn dropping_the_last_handle_leaves_a_waiter_waiting() {
+        let (handle, mut signal) = channel();
+        let waiter = tokio::spawn(async move { signal.requested().await });
+        // On this current-thread runtime, the yield lets the waiter run until
+        // it waits.
+        task::yield_now().await;
+
+        drop(handle);
+        assert!(
+            timeout(Duration::from_secs(1), waiter).await.is_err(),
+            "signal resolved when its last handle dropped"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn dropped_handles_never_resolve_the_signal() {
         let (handle, mut signal) = channel();
         drop(handle);
