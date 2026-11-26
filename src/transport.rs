@@ -293,7 +293,8 @@ pub struct ServerHandle {
 }
 
 impl ServerHandle {
-    /// Signals the server to stop accepting new connections.
+    /// Signals the server to stop accepting connections and to close its
+    /// active connections.
     pub fn shutdown(&self) {
         let _send_result = self.shutdown_tx.send(true);
     }

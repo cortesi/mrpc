@@ -475,7 +475,8 @@ impl ServerHandle {
     /// `SocketAddr`.
     pub fn local_addr(&self) -> crate::Result<SocketAddr>;
 
-    /// Signals the server to stop accepting new connections.
+    /// Signals the server to stop accepting connections and to close its
+    /// active connections.
     pub fn shutdown(&self);
 }
 
