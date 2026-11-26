@@ -3,7 +3,9 @@
 #![allow(clippy::tests_outside_test_module)]
 
 use std::{
+    collections::VecDeque,
     future::pending,
+    io::{self, ErrorKind},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -20,22 +22,32 @@ use tokio::{
     io::{AsyncReadExt, DuplexStream, duplex},
     sync::{Mutex, oneshot},
     task,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
-struct OnceListener {
-    stream: Mutex<Option<DuplexStream>>,
+/// A listener that returns scripted accept results in order, then waits
+/// forever.
+struct ScriptedListener {
+    results: Mutex<VecDeque<Result<DuplexStream>>>,
+}
+
+impl ScriptedListener {
+    fn new(results: impl IntoIterator<Item = Result<DuplexStream>>) -> Self {
+        Self {
+            results: Mutex::new(results.into_iter().collect()),
+        }
+    }
 }
 
 #[async_trait]
-impl Listener for OnceListener {
+impl Listener for ScriptedListener {
     type Stream = DuplexStream;
 
     async fn accept(&self) -> Result<Self::Stream> {
-        let stream = { self.stream.lock().await.take() };
-        match stream {
-            Some(stream) => Ok(stream),
-            None => pending::<Result<Self::Stream>>().await,
+        let next = self.results.lock().await.pop_front();
+        match next {
+            Some(result) => result,
+            None => pending().await,
         }
     }
 }
@@ -249,9 +261,8 @@ async fn test_concurrent_requests() -> Result<()> {
 #[tokio::test]
 async fn test_duplex_transport() -> Result<()> {
     let (client_stream, server_stream) = duplex(1024);
-    let server = Server::from_fn(|| TestServer).with_listener(OnceListener {
-        stream: Mutex::new(Some(server_stream)),
-    });
+    let server =
+        Server::from_fn(|| TestServer).with_listener(ScriptedListener::new([Ok(server_stream)]));
     let server_handle = server.spawn()?;
 
     let client = Client::from_stream(client_stream, ());
@@ -302,9 +313,8 @@ async fn test_server_local_addr_reports_configuration_state() -> Result<()> {
     assert!(unconfigured.local_addr().is_err());
 
     let (_client_stream, server_stream) = duplex(1024);
-    let custom_listener = Server::from_fn(|| TestServer).with_listener(OnceListener {
-        stream: Mutex::new(Some(server_stream)),
-    });
+    let custom_listener =
+        Server::from_fn(|| TestServer).with_listener(ScriptedListener::new([Ok(server_stream)]));
     assert!(custom_listener.local_addr().is_err());
 
     Ok(())
@@ -368,5 +378,75 @@ async fn test_dropped_server_handle_leaves_accept_loop_idle() -> Result<()> {
     // loop that spins on the closed channel calls it many times.
     let accepts = accepts.load(Ordering::SeqCst);
     assert_eq!(accepts, 1, "accept loop called accept {accepts} times");
+    Ok(())
+}
+
+/// The error that a listener returns when the process runs out of file
+/// descriptors.
+fn descriptor_exhaustion() -> RpcError {
+    RpcError::Io(io::Error::other("too many open files"))
+}
+
+/// Serves one request through a listener that fails with `errors` before it
+/// yields a stream, and returns the virtual time until the response.
+async fn serve_after_accept_errors(errors: Vec<RpcError>) -> Result<Duration> {
+    let (client_stream, server_stream) = duplex(1024);
+    let results = errors.into_iter().map(Err).chain([Ok(server_stream)]);
+    let server_handle = Server::from_fn(|| TestServer)
+        .with_listener(ScriptedListener::new(results))
+        .spawn()?;
+    let start = Instant::now();
+
+    let client = Client::from_stream(client_stream, ());
+    let request = client.send_request("add", [Value::from(2), Value::from(4)]);
+    let result = timeout(Duration::from_secs(10), request)
+        .await
+        .expect("the server accepts after its errors")?;
+    assert_eq!(result, Value::from(6));
+    let elapsed = start.elapsed();
+
+    server_handle.shutdown();
+    server_handle.join().await?;
+    Ok(elapsed)
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_accept_retries_after_a_listener_error() -> Result<()> {
+    let elapsed =
+        serve_after_accept_errors(vec![descriptor_exhaustion(), descriptor_exhaustion()]).await?;
+
+    // The loop waits 5 ms after the first error and 10 ms after the second.
+    assert_eq!(elapsed, Duration::from_millis(15));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_accept_skips_a_failed_connection_at_once() -> Result<()> {
+    let elapsed = serve_after_accept_errors(vec![
+        RpcError::from(io::Error::from(ErrorKind::ConnectionAborted)),
+        RpcError::from(io::Error::from(ErrorKind::ConnectionRefused)),
+    ])
+    .await?;
+
+    assert_eq!(elapsed, Duration::ZERO);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_shutdown_interrupts_an_accept_retry_wait() -> Result<()> {
+    let errors = (0..10).map(|_| Err(descriptor_exhaustion()));
+    let server_handle = Server::from_fn(|| TestServer)
+        .with_listener(ScriptedListener::new(errors))
+        .spawn()?;
+    let start = Instant::now();
+
+    // The first retry waits 5 ms, so a request after 1 ms lands in the wait.
+    sleep(Duration::from_millis(1)).await;
+    server_handle.shutdown();
+    timeout(Duration::from_secs(10), server_handle.join())
+        .await
+        .expect("the server stops during its retry wait")?;
+
+    assert_eq!(start.elapsed(), Duration::from_millis(1));
     Ok(())
 }

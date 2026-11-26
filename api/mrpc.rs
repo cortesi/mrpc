@@ -100,6 +100,12 @@ where
 impl<T> ConnectionMaker<T> for T where T: Connection + Default {}
 
 /// A listener that yields bidirectional streams.
+///
+/// The server never stops on an accept error. It retries at once after an
+/// error that concerns only one connection, such as a reset, and after a
+/// delay that grows from 5 ms to 1 s after any other error. A listener with no
+/// more connections should wait forever, and
+/// [`ServerHandle::shutdown`] stops the server.
 #[async_trait]
 pub trait Listener: 'static + Send + Sync {
     /// The stream type produced by accepting a connection.
@@ -513,7 +519,9 @@ where
     /// that have already been bound, otherwise returns an error.
     pub fn local_addr(&self) -> crate::Result<SocketAddr>;
 
-    /// Starts the server and begins accepting connections.
+    /// Starts the server and runs it until its accept loop fails. It has no
+    /// shutdown handle, so use [`spawn`](Self::spawn) for a server that must
+    /// stop.
     pub async fn run(self) -> crate::Result<()>;
 
     /// Spawns the accept loop on the current tokio runtime, and returns a
@@ -542,7 +550,8 @@ where
 pub struct ServerHandle {/* private fields */}
 
 impl ServerHandle {
-    /// Waits for the server to stop and returns any error.
+    /// Waits for the server to stop. Accept errors do not stop it, so the
+    /// only error is a failed accept loop task.
     pub async fn join(self) -> crate::Result<()>;
 
     /// Returns the bound TCP address of the server.

@@ -8,6 +8,7 @@ use std::{
     io::ErrorKind,
     net::SocketAddr,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -19,8 +20,9 @@ use tokio::{
         TcpListener as TokioTcpListener, TcpStream, UnixListener as TokioUnixListener, UnixStream,
     },
     task::{JoinHandle, JoinSet},
+    time::sleep,
 };
-use tracing::{trace, warn};
+use tracing::{error, trace, warn};
 
 #[cfg(feature = "serde")]
 use crate::connection::ServiceCall;
@@ -31,7 +33,18 @@ use crate::{
     shutdown::{self, ShutdownHandle, ShutdownSignal},
 };
 
+/// The first wait before the accept loop retries a failed accept.
+const ACCEPT_RETRY_MIN: Duration = Duration::from_millis(5);
+/// The longest wait between retries of a failed accept.
+const ACCEPT_RETRY_MAX: Duration = Duration::from_secs(1);
+
 /// A listener that yields bidirectional streams.
+///
+/// The server never stops on an accept error. It retries at once after an
+/// error that concerns only one connection, such as a reset, and after a
+/// delay that grows from 5 ms to 1 s after any other error. A listener with no
+/// more connections should wait forever, and
+/// [`ServerHandle::shutdown`] stops the server.
 #[async_trait]
 pub trait Listener: Send + Sync + 'static {
     /// The stream type produced by accepting a connection.
@@ -246,7 +259,9 @@ where
         })
     }
 
-    /// Starts the server and begins accepting connections.
+    /// Starts the server and runs it until its accept loop fails. It has no
+    /// shutdown handle, so use [`spawn`](Self::spawn) for a server that must
+    /// stop.
     pub async fn run(self) -> Result<()> {
         self.spawn()?.join().await
     }
@@ -284,7 +299,7 @@ pub struct ServerHandle {
     /// Requests shutdown of the accept loop.
     shutdown: ShutdownHandle,
     /// Background task running the accept loop.
-    task: JoinHandle<Result<()>>,
+    task: JoinHandle<()>,
     /// The bound TCP address, when using a TCP listener.
     local_addr: Option<SocketAddr>,
 }
@@ -296,12 +311,13 @@ impl ServerHandle {
         self.shutdown.shutdown();
     }
 
-    /// Waits for the server to stop and returns any error.
+    /// Waits for the server to stop. Accept errors do not stop it, so the
+    /// only error is a failed accept loop task.
     pub async fn join(self) -> Result<()> {
         self.task.await.map_err(|source| RpcError::TaskFailed {
             task: "server accept loop",
             source,
-        })?
+        })
     }
 
     /// Returns the bound TCP address of the server.
@@ -314,26 +330,39 @@ impl ServerHandle {
     }
 }
 
-/// Runs an accept loop until shutdown is signalled, cancelling active
-/// connection tasks on exit.
+/// Runs an accept loop until shutdown is signalled, retrying failed accepts,
+/// and cancels active connection tasks on exit.
 async fn run_listener<T>(
     listener: Box<dyn Listener<Stream = BoxedStream>>,
     connection_maker: Box<dyn ConnectionMaker<T>>,
     mut shutdown: ShutdownSignal,
-) -> Result<()>
-where
+) where
     T: Connection,
 {
     let mut connections = JoinSet::new();
+    let mut retry_delay = ACCEPT_RETRY_MIN;
 
     loop {
         tokio::select! {
             () = shutdown.requested() => break,
-            accepted = listener.accept() => {
-                let stream = accepted?;
-                let connection = connection_maker.make_connection();
-                connections.spawn(serve_connection(ConnectionRuntime::new(stream, connection)));
-            }
+            accepted = listener.accept() => match accepted {
+                Ok(stream) => {
+                    retry_delay = ACCEPT_RETRY_MIN;
+                    let connection = connection_maker.make_connection();
+                    connections.spawn(serve_connection(ConnectionRuntime::new(stream, connection)));
+                }
+                Err(e) if is_connection_error(&e) => {
+                    warn!("Skipping a connection that failed during accept: {}", e);
+                }
+                Err(e) => {
+                    error!("Accept failed, retrying in {:?}: {}", retry_delay, e);
+                    tokio::select! {
+                        () = shutdown.requested() => break,
+                        () = sleep(retry_delay) => {}
+                    }
+                    retry_delay = (retry_delay * 2).min(ACCEPT_RETRY_MAX);
+                }
+            },
             Some(joined) = connections.join_next(), if !connections.is_empty() => {
                 if let Err(e) = joined
                     && !e.is_cancelled()
@@ -352,8 +381,16 @@ where
             warn!("Error joining connection task: {}", e);
         }
     }
+}
 
-    Ok(())
+/// Returns whether an accept error concerns only the connection that was
+/// being accepted, so that the listener can accept again at once.
+fn is_connection_error(error: &RpcError) -> bool {
+    match error {
+        RpcError::Disconnect { .. } => true,
+        RpcError::Io(error) => error.kind() == ErrorKind::ConnectionRefused,
+        _ => false,
+    }
 }
 
 /// Runs a client or accepted server connection until it ends, and logs how
