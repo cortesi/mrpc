@@ -20,9 +20,9 @@ use async_trait::async_trait;
 use bytes::{Buf, BytesMut};
 #[cfg(feature = "serde")]
 use rmp_serde::decode::Error as RmpSerdeDecodeError;
+use rmpv::{Value, decode};
 #[cfg(feature = "serde")]
-use rmpv::decode::read_value;
-use rmpv::{Value, decode, encode::write_value};
+use rmpv::{decode::read_value, encode::write_value};
 #[cfg(feature = "serde")]
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
@@ -778,7 +778,7 @@ where
     async fn write_message(&mut self, message: Message) -> Result<()> {
         trace!("sending message: {:?}", message);
         let mut buffer = Vec::new();
-        write_value(&mut buffer, &message.into_value())?;
+        message.encode(&mut buffer)?;
         self.write_half.write_all(&buffer).await?;
         self.write_half.flush().await?;
         Ok(())
@@ -895,6 +895,7 @@ fn try_decode_message(buffer: &[u8]) -> Result<Option<(Message, usize)>> {
 mod tests {
     use std::time::Duration;
 
+    use rmpv::encode::write_value;
     use tokio::{
         io::{duplex, join},
         time::timeout,

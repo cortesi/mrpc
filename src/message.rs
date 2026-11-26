@@ -65,14 +65,9 @@ pub struct Notification {
 }
 
 impl Message {
-    /// Converts the message to a MessagePack-RPC compatible Value.
-    pub fn to_value(&self) -> Value {
-        self.clone().into_value()
-    }
-
     /// Converts the message to a MessagePack-RPC compatible Value, and moves
-    /// its fields instead of copying them.
-    pub(crate) fn into_value(self) -> Value {
+    /// its fields into it.
+    pub fn into_value(self) -> Value {
         match self {
             Self::Request(req) => Value::Array(vec![
                 Value::Integer(REQUEST_MESSAGE.into()),
@@ -119,9 +114,8 @@ impl Message {
 
     /// Encodes the message to MessagePack format and writes it to the given
     /// writer.
-    pub fn encode<W: Write>(&self, writer: &mut W) -> Result<()> {
-        let value = self.to_value();
-        write_value(writer, &value)?;
+    pub fn encode<W: Write>(self, writer: &mut W) -> Result<()> {
+        write_value(writer, &self.into_value())?;
         Ok(())
     }
 
@@ -272,7 +266,7 @@ mod tests {
     fn test_message_idempotence_and_invalid_inputs() {
         // Helper function to test idempotence
         fn assert_idempotence(message: &Message) {
-            let value = message.to_value();
+            let value = message.clone().into_value();
             let roundtrip_message = Message::from_value(value).unwrap();
             assert_eq!(message, &roundtrip_message);
         }
@@ -303,7 +297,7 @@ mod tests {
         for original_message in &test_cases() {
             // Serialize the message to a buffer
             let mut write_buffer = Vec::new();
-            original_message.encode(&mut write_buffer).unwrap();
+            original_message.clone().encode(&mut write_buffer).unwrap();
 
             // Deserialize the message from the buffer
             let mut read_buffer = Cursor::new(write_buffer);

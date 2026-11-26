@@ -209,13 +209,14 @@ impl Message {
 
     /// Encodes the message to MessagePack format and writes it to the given
     /// writer.
-    pub fn encode<W: Write>(&self, writer: &mut W) -> crate::Result<()>;
+    pub fn encode<W: Write>(self, writer: &mut W) -> crate::Result<()>;
 
     /// Creates a Message from a MessagePack-RPC compatible Value.
     pub fn from_value(value: Value) -> crate::Result<Self>;
 
-    /// Converts the message to a MessagePack-RPC compatible Value.
-    pub fn to_value(&self) -> Value;
+    /// Converts the message to a MessagePack-RPC compatible Value, and moves
+    /// its fields into it.
+    pub fn into_value(self) -> Value;
 }
 
 /// An RPC notification message containing a method name and parameters.
