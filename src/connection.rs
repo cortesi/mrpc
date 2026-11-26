@@ -922,6 +922,69 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_ends_the_runtime_cleanly() {
+        let (stream, _peer) = duplex(64);
+        let runtime = ConnectionRuntime::new(stream, ());
+        let shutdown = runtime.shutdown_sender();
+        let runtime_task = tokio::spawn(runtime.run());
+
+        shutdown.send(true).expect("the reader holds a receiver");
+        let result = timeout(Duration::from_secs(1), runtime_task)
+            .await
+            .expect("runtime ends after shutdown")
+            .expect("runtime task");
+        assert!(result.is_ok(), "unexpected result: {result:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn invalid_message_ends_the_runtime_with_its_error() {
+        let (stream, mut peer) = duplex(64);
+        let mut bytes = Vec::new();
+        write_value(&mut bytes, &Value::Array(vec![Value::from(5)])).expect("encode");
+        peer.write_all(&bytes).await.expect("write");
+
+        let result = timeout(
+            Duration::from_secs(1),
+            ConnectionRuntime::new(stream, ()).run(),
+        )
+        .await
+        .expect("runtime ends after an invalid message");
+        assert!(
+            matches!(
+                result,
+                Err(RpcError::Protocol(ProtocolError::InvalidMessageType(5)))
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stream_end_inside_a_message_is_a_disconnect() {
+        let (stream, mut peer) = duplex(64);
+        let mut bytes = Vec::new();
+        Message::Notification(Notification {
+            method: "cut".into(),
+            params: Vec::new(),
+        })
+        .encode(&mut bytes)
+        .expect("encode");
+        bytes.pop();
+        peer.write_all(&bytes).await.expect("write");
+        drop(peer);
+
+        let result = timeout(
+            Duration::from_secs(1),
+            ConnectionRuntime::new(stream, ()).run(),
+        )
+        .await
+        .expect("runtime ends at the end of the stream");
+        assert!(
+            matches!(result, Err(RpcError::Disconnect { source: None })),
+            "unexpected result: {result:?}"
+        );
+    }
+
     #[tokio::test]
     async fn response_is_resolved_before_following_eof() {
         let (client_stream, server_stream) = duplex(1024);
