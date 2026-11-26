@@ -104,15 +104,17 @@ pub enum RpcError {
     #[error("Deserialization error: {0}")]
     Deserialization(#[from] RmpvDecodeError),
 
-    /// Failed to serialize request parameters.
+    /// Failed to serialize a serde value, such as request params or a
+    /// response.
     #[cfg(feature = "serde")]
-    #[error("Request serialization error: {0}")]
-    RequestSerialization(#[from] RmpSerdeEncodeError),
+    #[error("Value serialization error: {0}")]
+    ValueSerialization(#[from] RmpSerdeEncodeError),
 
-    /// Failed to deserialize a response body.
+    /// Failed to deserialize a serde value, such as request params or a
+    /// response, often because it does not match the expected type.
     #[cfg(feature = "serde")]
-    #[error("Response deserialization error: {0}")]
-    ResponseDeserialization(#[from] RmpSerdeDecodeError),
+    #[error("Value deserialization error: {0}")]
+    ValueDeserialization(#[from] RmpSerdeDecodeError),
 
     /// Error related to the MessagePack-RPC protocol.
     #[error(transparent)]

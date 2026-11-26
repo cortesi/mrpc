@@ -386,12 +386,14 @@ pub enum RpcError {
     /// Error occurred during MessagePack deserialization.
     #[error("Deserialization error: {0}")]
     Deserialization(rmpv::decode::Error),
-    /// Failed to serialize request parameters.
-    #[error("Request serialization error: {0}")]
-    RequestSerialization(rmp_serde::encode::Error),
-    /// Failed to deserialize a response body.
-    #[error("Response deserialization error: {0}")]
-    ResponseDeserialization(rmp_serde::decode::Error),
+    /// Failed to serialize a serde value, such as request params or a
+    /// response.
+    #[error("Value serialization error: {0}")]
+    ValueSerialization(rmp_serde::encode::Error),
+    /// Failed to deserialize a serde value, such as request params or a
+    /// response, often because it does not match the expected type.
+    #[error("Value deserialization error: {0}")]
+    ValueDeserialization(rmp_serde::decode::Error),
     /// Error related to the MessagePack-RPC protocol.
     #[error(transparent)]
     Protocol(ProtocolError),

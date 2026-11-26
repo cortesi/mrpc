@@ -329,7 +329,7 @@ where
         _ => Value::Map(vec![(tag, Value::Array(params))]),
     };
     match deserialize_value(&tagged) {
-        Err(RpcError::ResponseDeserialization(error)) if is_unknown_variant(&error) => {
+        Err(RpcError::ValueDeserialization(error)) if is_unknown_variant(&error) => {
             Err(RpcError::Service(ServiceError::method_not_found(method)))
         }
         other => other,

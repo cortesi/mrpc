@@ -97,7 +97,7 @@ fn decode_keeps_a_payload_mismatch_as_a_deserialization_error() {
     let error = decode_request::<DemoRequest>("greet", params).expect_err("wrong payload fails");
 
     assert!(
-        matches!(error, RpcError::ResponseDeserialization(_)),
+        matches!(error, RpcError::ValueDeserialization(_)),
         "payload mismatches must not report a missing method: {error}"
     );
 }
