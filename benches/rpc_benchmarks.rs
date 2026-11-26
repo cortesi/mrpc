@@ -1,7 +1,5 @@
 //! Benchmarks for RPC operations.
 
-use std::hint::black_box;
-
 use criterion::{Criterion, criterion_group, criterion_main};
 use mrpc::{
     Client, Connection, ConnectionRuntime, Result, RpcError, RpcSender, Server, ServiceError,
@@ -45,11 +43,9 @@ fn bench_requests(
 ) {
     c.bench_function(name, |b| {
         b.iter(|| {
-            black_box(
-                runtime
-                    .block_on(client.send_request(method, params))
-                    .unwrap(),
-            )
+            runtime
+                .block_on(client.send_request(method, params))
+                .unwrap()
         });
     });
 }
@@ -78,7 +74,7 @@ fn bench_unix_socket(c: &mut Criterion) {
 }
 
 /// Benchmarks requests over an in-memory stream, which leaves out socket
-/// costs and measures the codec and the connection runtime.
+/// costs.
 fn bench_in_memory(c: &mut Criterion) {
     let runtime = Runtime::new().unwrap();
     let client = runtime.block_on(async {
