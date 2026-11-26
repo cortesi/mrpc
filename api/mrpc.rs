@@ -392,7 +392,7 @@ pub enum RpcError {
     #[error("Service error: {0}")]
     Service(ServiceError),
     /// The connection was closed.
-    #[error("Connection disconnected")]
+    #[error("Connection disconnected{}", disconnect_detail(.source.as_ref()))]
     Disconnect {
         /// Underlying I/O error, when available.
         #[source]

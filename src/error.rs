@@ -123,7 +123,7 @@ pub enum RpcError {
     Service(ServiceError),
 
     /// The connection was closed.
-    #[error("Connection disconnected")]
+    #[error("Connection disconnected{}", disconnect_detail(.source.as_ref()))]
     Disconnect {
         /// Underlying I/O error, when available.
         #[source]
@@ -243,6 +243,11 @@ impl From<io::Error> for RpcError {
     }
 }
 
+/// Formats the optional I/O source of a disconnect as a message suffix.
+fn disconnect_detail(source: Option<&io::Error>) -> String {
+    source.map(|error| format!(": {error}")).unwrap_or_default()
+}
+
 /// A type alias for `Result` with [`RpcError`] as the error type.
 pub type Result<T> = result::Result<T, RpcError>;
 
@@ -262,6 +267,20 @@ mod tests {
             error.to_string(),
             "Connection failed: control socket refused"
         );
+    }
+
+    #[test]
+    fn disconnect_reports_its_io_source_when_it_has_one() {
+        let with_source = RpcError::Disconnect {
+            source: Some(io::Error::new(ErrorKind::BrokenPipe, "peer went away")),
+        };
+        assert_eq!(
+            with_source.to_string(),
+            "Connection disconnected: peer went away"
+        );
+
+        let without_source = RpcError::Disconnect { source: None };
+        assert_eq!(without_source.to_string(), "Connection disconnected");
     }
 
     #[tokio::test]
