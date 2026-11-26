@@ -64,18 +64,6 @@ impl Connection for TestServer {
 }
 
 #[derive(Clone)]
-struct TestClient;
-
-impl Default for TestClient {
-    fn default() -> Self {
-        Self
-    }
-}
-
-#[async_trait]
-impl Connection for TestClient {}
-
-#[derive(Clone)]
 struct TestClientConnect {
     connected_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
@@ -110,31 +98,19 @@ impl Connection for TestClientConnect {
     }
 }
 
-async fn setup_server_and_client<T: Connection + Default>() -> Result<(Client, ServerHandle)> {
+async fn setup_server_and_client<T: Connection>(service: T) -> Result<(Client, ServerHandle)> {
     let server = Server::from_fn(|| TestServer).tcp("127.0.0.1:0").await?;
     let server_handle = server.spawn().await?;
     let addr = server_handle.local_addr()?;
 
-    let client = Client::connect_tcp(&addr.to_string(), T::default()).await?;
+    let client = Client::connect_tcp(&addr.to_string(), service).await?;
 
     Ok((client, server_handle))
 }
 
-async fn setup_server_and_client_with_connect()
--> Result<(Client, ServerHandle, oneshot::Receiver<()>)> {
-    let (test_client, connected_rx) = TestClientConnect::new();
-    let server = Server::from_fn(|| TestServer).tcp("127.0.0.1:0").await?;
-    let server_handle = server.spawn().await?;
-    let addr = server_handle.local_addr()?;
-
-    let client = Client::connect_tcp(&addr.to_string(), test_client).await?;
-
-    Ok((client, server_handle, connected_rx))
-}
-
 #[tokio::test]
 async fn test_basic_request_response() -> Result<()> {
-    let (client, server_handle) = setup_server_and_client::<TestClient>().await?;
+    let (client, server_handle) = setup_server_and_client(()).await?;
 
     let result = client
         .send_request("add", &[Value::from(5), Value::from(3)])
@@ -150,7 +126,7 @@ async fn test_basic_request_response() -> Result<()> {
 #[cfg(feature = "serde")]
 #[tokio::test]
 async fn test_typed_call() -> Result<()> {
-    let (client, server_handle) = setup_server_and_client::<TestClient>().await?;
+    let (client, server_handle) = setup_server_and_client(()).await?;
 
     let result: i64 = client.call("add", &(5_i64, 3_i64)).await?;
     assert_eq!(result, 8);
@@ -163,7 +139,7 @@ async fn test_typed_call() -> Result<()> {
 
 #[tokio::test]
 async fn test_method_not_found() -> Result<()> {
-    let (client, server_handle) = setup_server_and_client::<TestClient>().await?;
+    let (client, server_handle) = setup_server_and_client(()).await?;
 
     let result = client
         .send_request("non_existent_method", &[Value::from(1)])
@@ -211,7 +187,7 @@ async fn test_default_connection_returns_method_not_found() -> Result<()> {
 
 #[tokio::test]
 async fn test_concurrent_requests() -> Result<()> {
-    let (client, server_handle) = setup_server_and_client::<TestClient>().await?;
+    let (client, server_handle) = setup_server_and_client(()).await?;
     let client = Arc::new(client);
 
     let num_requests = 100;
@@ -279,7 +255,8 @@ async fn test_client_request_from_connected() -> Result<()> {
     let timeout_duration = Duration::from_secs(5); // 5 second timeout
 
     let result = timeout(timeout_duration, async {
-        let (_client, server_handle, connected_rx) = setup_server_and_client_with_connect().await?;
+        let (test_client, connected_rx) = TestClientConnect::new();
+        let (_client, server_handle) = setup_server_and_client(test_client).await?;
 
         let connected = connected_rx
             .await
@@ -301,7 +278,7 @@ async fn test_client_request_from_connected() -> Result<()> {
 
 #[tokio::test]
 async fn test_start_request_exposes_monotonic_ids() -> Result<()> {
-    let (client, server_handle) = setup_server_and_client::<TestClient>().await?;
+    let (client, server_handle) = setup_server_and_client(()).await?;
 
     let first = client
         .start_request("add", &[Value::from(1), Value::from(2)])
