@@ -324,8 +324,9 @@ where
     T: Connection,
 {
     let mut connections = JoinSet::new();
-    // A dropped `ServerHandle` closes the channel without a shutdown signal.
-    // The server then keeps running, and the loop stops polling the channel.
+    // A `ServerHandle` dropped without `shutdown()` closes the channel, and
+    // `changed()` then fails at once on each call. The server keeps running,
+    // so the loop stops polling the channel instead of spinning on it.
     let mut shutdown_open = true;
 
     loop {
