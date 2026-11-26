@@ -215,7 +215,7 @@ async fn test_default_connection_returns_method_not_found() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_concurrent_requests() -> Result<()> {
     let (client, server_handle) = setup_server_and_client(()).await?;
     let client = Arc::new(client);
