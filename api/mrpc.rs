@@ -35,10 +35,10 @@ use std::{
     pin::Pin,
 };
 
-use rmpv::Value;
 pub use rmpv::Value;
 use tokio::{
-    io::{DuplexStream, async_read::AsyncRead, async_write::AsyncWrite},
+    DuplexStream,
+    io::{async_read::AsyncRead, async_write::AsyncWrite},
     sync::watch::Sender,
     task::JoinError,
 };
@@ -437,7 +437,7 @@ where
     /// Creates a new Server with the given ConnectionMaker.
     pub fn from_maker<M>(maker: M) -> Self
     where
-        M: 'static + ConnectionMaker<T> + Send + Sync;
+        M: 'static + ConnectionMaker<T>;
 
     /// Returns the bound address of the server. Only valid for TCP listeners
     /// that have already been bound, otherwise returns an error.

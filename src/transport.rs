@@ -8,7 +8,6 @@ use std::{
     io::ErrorKind,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use async_trait::async_trait;
@@ -169,7 +168,7 @@ where
     T: Connection,
 {
     /// Factory for creating connection handlers.
-    connection_maker: Arc<dyn ConnectionMaker<T> + Send + Sync>,
+    connection_maker: Box<dyn ConnectionMaker<T>>,
     /// The configured listener.
     listener: Option<ConfiguredListener>,
 }
@@ -181,10 +180,10 @@ where
     /// Creates a new Server with the given ConnectionMaker.
     pub fn from_maker<M>(maker: M) -> Self
     where
-        M: ConnectionMaker<T> + Send + Sync + 'static,
+        M: ConnectionMaker<T> + 'static,
     {
         Self {
-            connection_maker: Arc::new(maker),
+            connection_maker: Box::new(maker),
             listener: None,
         }
     }
@@ -320,7 +319,7 @@ impl ServerHandle {
 /// connection tasks on exit.
 async fn run_listener<T>(
     listener: Box<dyn Listener<Stream = BoxedStream>>,
-    connection_maker: Arc<dyn ConnectionMaker<T> + Send + Sync>,
+    connection_maker: Box<dyn ConnectionMaker<T>>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()>
 where
