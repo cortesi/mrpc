@@ -22,7 +22,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
     time::sleep,
 };
-use tracing::{error, trace, warn};
+use tracing::{debug, error, trace, warn};
 
 #[cfg(feature = "serde")]
 use crate::connection::ServiceCall;
@@ -41,8 +41,9 @@ const ACCEPT_RETRY_MAX: Duration = Duration::from_secs(1);
 /// A listener that yields bidirectional streams.
 ///
 /// The server never stops on an accept error. It retries at once after an
-/// error that concerns only one connection, such as a reset, and after a
-/// delay that grows from 5 ms to 1 s after any other error. A listener with no
+/// I/O error that concerns only one connection: a refused, aborted, or reset
+/// connection. It retries after a delay that grows from 5 ms to 1 s after any
+/// other error. A listener with no
 /// more connections should wait forever, and
 /// [`ServerHandle::shutdown`] stops the server.
 #[async_trait]
@@ -238,7 +239,8 @@ where
     }
 
     /// Spawns the accept loop on the current tokio runtime, and returns a
-    /// handle for lifecycle control. Panics outside a tokio runtime.
+    /// handle for lifecycle control. Panics outside a tokio runtime. The
+    /// runtime needs time enabled, for the delay before an accept retry.
     pub fn spawn(self) -> Result<ServerHandle> {
         let Self {
             connection_maker,
@@ -353,7 +355,7 @@ async fn run_listener<T>(
                     connections.spawn(serve_connection(ConnectionRuntime::new(stream, connection)));
                 }
                 Err(e) if is_connection_error(&e) => {
-                    warn!("Skipping a connection that failed during accept: {}", e);
+                    debug!("Skipping a connection that failed during accept: {}", e);
                 }
                 Err(e) => {
                     error!("Accept failed, retrying in {:?}: {}", retry_delay, e);
@@ -387,11 +389,17 @@ async fn run_listener<T>(
 /// Returns whether an accept error concerns only the connection that was
 /// being accepted, so that the listener can accept again at once.
 fn is_connection_error(error: &RpcError) -> bool {
-    match error {
-        RpcError::Disconnect { .. } => true,
-        RpcError::Io(error) => error.kind() == ErrorKind::ConnectionRefused,
-        _ => false,
-    }
+    let source = match error {
+        RpcError::Disconnect {
+            source: Some(source),
+        }
+        | RpcError::Io(source) => source,
+        _ => return false,
+    };
+    matches!(
+        source.kind(),
+        ErrorKind::ConnectionRefused | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
+    )
 }
 
 /// Runs a client or accepted server connection until it ends, and logs how

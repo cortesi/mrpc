@@ -421,9 +421,60 @@ async fn test_accept_retries_after_a_listener_error() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn test_accept_retry_delay_stops_growing_at_one_second() -> Result<()> {
+    let elapsed =
+        serve_after_accept_errors((0..9).map(|_| descriptor_exhaustion()).collect()).await?;
+
+    // The delays double from 5 ms to 640 ms, and the ninth is capped at 1 s.
+    assert_eq!(elapsed, Duration::from_millis(1275 + 1000));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_accept_retry_delay_resets_after_a_success() -> Result<()> {
+    let (first_client, first_server) = duplex(1024);
+    let (second_client, second_server) = duplex(1024);
+    let results = [
+        Err(descriptor_exhaustion()),
+        Ok(first_server),
+        Err(descriptor_exhaustion()),
+        Ok(second_server),
+    ];
+    let server_handle = Server::from_fn(|| TestServer)
+        .with_listener(ScriptedListener::new(results))
+        .spawn()?;
+    let start = Instant::now();
+
+    for stream in [first_client, second_client] {
+        let client = Client::from_stream(stream, ());
+        timeout(
+            Duration::from_secs(10),
+            client.send_request("add", [Value::from(1), Value::from(1)]),
+        )
+        .await
+        .expect("the server accepts after its errors")?;
+    }
+
+    // Each error follows a success or the start, so each waits 5 ms.
+    assert_eq!(start.elapsed(), Duration::from_millis(10));
+    server_handle.shutdown();
+    server_handle.join().await?;
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_accept_retries_a_disconnect_without_a_source_after_a_delay() -> Result<()> {
+    let elapsed = serve_after_accept_errors(vec![RpcError::Disconnect { source: None }]).await?;
+
+    assert_eq!(elapsed, Duration::from_millis(5));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn test_accept_skips_a_failed_connection_at_once() -> Result<()> {
     let elapsed = serve_after_accept_errors(vec![
         RpcError::from(io::Error::from(ErrorKind::ConnectionAborted)),
+        RpcError::from(io::Error::from(ErrorKind::ConnectionReset)),
         RpcError::from(io::Error::from(ErrorKind::ConnectionRefused)),
     ])
     .await?;

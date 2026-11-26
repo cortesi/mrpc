@@ -106,8 +106,9 @@ impl<T> ConnectionMaker<T> for T where T: Connection + Default {}
 /// A listener that yields bidirectional streams.
 ///
 /// The server never stops on an accept error. It retries at once after an
-/// error that concerns only one connection, such as a reset, and after a
-/// delay that grows from 5 ms to 1 s after any other error. A listener with no
+/// I/O error that concerns only one connection: a refused, aborted, or reset
+/// connection. It retries after a delay that grows from 5 ms to 1 s after any
+/// other error. A listener with no
 /// more connections should wait forever, and
 /// [`ServerHandle::shutdown`] stops the server.
 #[async_trait]
@@ -529,7 +530,8 @@ where
     pub async fn run(self) -> crate::Result<()>;
 
     /// Spawns the accept loop on the current tokio runtime, and returns a
-    /// handle for lifecycle control. Panics outside a tokio runtime.
+    /// handle for lifecycle control. Panics outside a tokio runtime. The
+    /// runtime needs time enabled, for the delay before an accept retry.
     pub fn spawn(self) -> crate::Result<ServerHandle>;
 
     /// Configures the server to listen on a TCP address.
