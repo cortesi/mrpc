@@ -4,7 +4,6 @@
 //! Includes structures for requests, responses, and notifications, as well as
 //! utilities for encoding and decoding these messages.
 use std::{
-    convert::TryFrom,
     io::{Read, Write},
     result,
 };
@@ -141,14 +140,16 @@ impl Message {
     }
 }
 
+/// Builds the error for a message field with the wrong shape or type.
+fn invalid_field(kind: &'static str, field: &'static str) -> RpcError {
+    RpcError::Protocol(ProtocolError::InvalidMessageField { kind, field })
+}
+
 /// Parses the leading message type tag from a MessagePack-RPC array.
 fn parse_message_type(value: &Value) -> Result<u64> {
-    value.as_u64().ok_or_else(|| {
-        RpcError::Protocol(ProtocolError::InvalidMessageField {
-            kind: "message",
-            field: "type",
-        })
-    })
+    value
+        .as_u64()
+        .ok_or_else(|| invalid_field("message", "type"))
 }
 
 /// Parses a MessagePack-RPC request body.
@@ -204,41 +205,24 @@ fn parse_method_name(value: Value, context: &'static str) -> Result<String> {
         Value::String(method) => method.into_str(),
         _ => None,
     };
-    method.ok_or_else(|| {
-        RpcError::Protocol(ProtocolError::InvalidMessageField {
-            kind: context,
-            field: "method",
-        })
-    })
+    method.ok_or_else(|| invalid_field(context, "method"))
 }
 
 /// Parses a parameter list field from a request or notification.
 fn parse_params(value: Value, context: &'static str) -> Result<Vec<Value>> {
     match value {
         Value::Array(params) => Ok(params),
-        _ => Err(RpcError::Protocol(ProtocolError::InvalidMessageField {
-            kind: context,
-            field: "params",
-        })),
+        _ => Err(invalid_field(context, "params")),
     }
 }
 
 /// Parses a wire message id and rejects values that exceed the public `u32`
 /// range.
 fn parse_message_id(value: &Value, context: &'static str) -> Result<u32> {
-    let raw_id = value.as_u64().ok_or_else(|| {
-        RpcError::Protocol(ProtocolError::InvalidMessageField {
-            kind: context,
-            field: "id",
-        })
-    })?;
-
-    u32::try_from(raw_id).map_err(|_| {
-        RpcError::Protocol(ProtocolError::InvalidMessageField {
-            kind: context,
-            field: "id",
-        })
-    })
+    value
+        .as_u64()
+        .and_then(|id| u32::try_from(id).ok())
+        .ok_or_else(|| invalid_field(context, "id"))
 }
 
 #[cfg(test)]
