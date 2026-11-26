@@ -231,11 +231,6 @@ impl RpcError {
         Self::Protocol(ProtocolError::TaskFailed { task, source })
     }
 
-    /// Reports that a single-consumer resource was taken more than once.
-    pub(crate) fn resource_already_taken(resource: &'static str) -> Self {
-        Self::Protocol(ProtocolError::ResourceAlreadyTaken { resource })
-    }
-
     /// Builds a service-facing RPC error from a remote error payload.
     ///
     /// Properly encoded service errors preserve their original name and value.
@@ -308,18 +303,6 @@ mod tests {
                 assert!(source.is_cancelled());
             }
             other => panic!("expected task failure, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn test_resource_already_taken_uses_protocol_error() {
-        let error = RpcError::resource_already_taken("client handler");
-
-        match error {
-            RpcError::Protocol(ProtocolError::ResourceAlreadyTaken { resource }) => {
-                assert_eq!(resource, "client handler");
-            }
-            other => panic!("expected resource-taken error, got {other:?}"),
         }
     }
 

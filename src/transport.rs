@@ -493,7 +493,7 @@ impl Client {
         let handle = self
             .handle
             .take()
-            .ok_or_else(|| RpcError::resource_already_taken("client handler"))?;
+            .expect("only join takes the handler task, and join consumes the client");
         handle
             .await
             .map_err(|source| RpcError::task_failed("client handler", source))?;
