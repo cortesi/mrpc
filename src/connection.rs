@@ -314,15 +314,15 @@ pub trait ServiceCall: Serialize {
 /// parameter decodes a newtype or struct variant, and several parameters
 /// decode a tuple variant. An unknown method maps to a `MethodNotFound`
 /// service error.
-pub fn decode_request<E>(method: &str, params: &[Value]) -> Result<E>
+pub fn decode_request<E>(method: &str, mut params: Vec<Value>) -> Result<E>
 where
     E: DeserializeOwned,
 {
     let tag = Value::String(method.into());
-    let tagged = match params {
-        [] => tag,
-        [single] => Value::Map(vec![(tag, single.clone())]),
-        many => Value::Map(vec![(tag, Value::Array(many.to_vec()))]),
+    let tagged = match params.len() {
+        0 => tag,
+        1 => Value::Map(vec![(tag, params.remove(0))]),
+        _ => Value::Map(vec![(tag, Value::Array(params))]),
     };
     match deserialize_response(&tagged) {
         Err(RpcError::ResponseDeserialization(error)) if is_unknown_variant(&error) => {

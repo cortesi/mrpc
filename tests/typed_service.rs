@@ -48,7 +48,7 @@ impl Connection for DemoService {
         method: &str,
         params: Vec<Value>,
     ) -> Result<Value> {
-        let request: DemoRequest = decode_request(method, &params)?;
+        let request: DemoRequest = decode_request(method, params)?;
         match request {
             DemoRequest::Ping => serialize_value(&"pong"),
             DemoRequest::Greet(request) => serialize_value(&format!("hello {}", request.name)),
@@ -59,14 +59,14 @@ impl Connection for DemoService {
 
 #[test]
 fn decode_selects_variants_by_method() {
-    let ping: DemoRequest = decode_request("ping", &[]).expect("unit variant decodes");
+    let ping: DemoRequest = decode_request("ping", Vec::new()).expect("unit variant decodes");
     assert_eq!(ping, DemoRequest::Ping);
 
     let params = mrpc::serialize_params(&GreetRequest {
         name: "ada".to_owned(),
     })
     .expect("params serialize");
-    let greet: DemoRequest = decode_request("greet", &params).expect("struct variant decodes");
+    let greet: DemoRequest = decode_request("greet", params).expect("struct variant decodes");
     assert_eq!(
         greet,
         DemoRequest::Greet(GreetRequest {
@@ -75,13 +75,14 @@ fn decode_selects_variants_by_method() {
     );
 
     let params = mrpc::serialize_params(&(2_i64, 3_i64)).expect("params serialize");
-    let add: DemoRequest = decode_request("add", &params).expect("tuple variant decodes");
+    let add: DemoRequest = decode_request("add", params).expect("tuple variant decodes");
     assert_eq!(add, DemoRequest::Add(2, 3));
 }
 
 #[test]
 fn decode_maps_an_unknown_method_to_method_not_found() {
-    let error = decode_request::<DemoRequest>("missing", &[]).expect_err("unknown method fails");
+    let error =
+        decode_request::<DemoRequest>("missing", Vec::new()).expect_err("unknown method fails");
 
     let RpcError::Service(service) = error else {
         panic!("unknown method must map to a service error: {error}");
@@ -93,7 +94,7 @@ fn decode_maps_an_unknown_method_to_method_not_found() {
 fn decode_keeps_a_payload_mismatch_as_a_deserialization_error() {
     let params = vec![Value::from(42)];
 
-    let error = decode_request::<DemoRequest>("greet", &params).expect_err("wrong payload fails");
+    let error = decode_request::<DemoRequest>("greet", params).expect_err("wrong payload fails");
 
     assert!(
         matches!(error, RpcError::ResponseDeserialization(_)),
@@ -147,7 +148,7 @@ fn encode_request_round_trips_through_decode_request() {
         DemoRequest::Add(2, 3),
     ] {
         let (method, params) = encode_request(&request).expect("request encodes");
-        let decoded: DemoRequest = decode_request(&method, &params).expect("request decodes");
+        let decoded: DemoRequest = decode_request(&method, params).expect("request decodes");
         assert_eq!(decoded, request);
     }
 }
