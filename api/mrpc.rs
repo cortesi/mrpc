@@ -286,14 +286,7 @@ pub enum ProtocolError {
         /// The request id.
         id: u32,
     },
-    /// Received a message that does not match the expected structure.
-    #[error("Malformed message: {0}")]
-    MalformedMessage(String),
 }
-
-impl From<&str> for ProtocolError {}
-
-impl From<String> for ProtocolError {}
 
 /// An RPC request message containing an ID, method name, and parameters.
 #[derive(Clone, Debug, PartialEq)]

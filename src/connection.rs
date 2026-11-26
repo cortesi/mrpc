@@ -1043,14 +1043,16 @@ mod tests {
 
     #[test]
     fn test_response_from_request_result_wraps_internal_errors() {
-        let response =
-            response_from_request_result(11, Err(RpcError::Protocol("bad request".into())));
+        let response = response_from_request_result(
+            11,
+            Err(RpcError::Protocol(ProtocolError::ExpectedSingleParameter)),
+        );
 
         assert_eq!(response.id, 11);
         assert_eq!(
             response.result,
             Err(Value::String(
-                "Internal error: Malformed message: bad request".into(),
+                "Internal error: Expected exactly one parameter".into(),
             )),
         );
     }

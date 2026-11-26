@@ -79,22 +79,6 @@ pub enum ProtocolError {
         /// The request id.
         id: u32,
     },
-
-    /// Received a message that does not match the expected structure.
-    #[error("Malformed message: {0}")]
-    MalformedMessage(String),
-}
-
-impl From<&str> for ProtocolError {
-    fn from(message: &str) -> Self {
-        Self::MalformedMessage(message.to_string())
-    }
-}
-
-impl From<String> for ProtocolError {
-    fn from(message: String) -> Self {
-        Self::MalformedMessage(message)
-    }
 }
 
 /// Errors that can occur during RPC operations.

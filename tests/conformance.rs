@@ -5,7 +5,7 @@
 use std::{error::Error, sync::Arc};
 
 use async_trait::async_trait;
-use mrpc::{Connection, Result as MrpcResult, RpcError, RpcSender, Server, Value};
+use mrpc::{Connection, Result as MrpcResult, RpcError, RpcSender, Server, ServiceError, Value};
 use tempfile::tempdir;
 use tokio::{net::UnixStream, sync::Mutex};
 use tokio_util::compat::TokioAsyncReadCompatExt;
@@ -28,15 +28,16 @@ impl Connection for PingPongService {
         match method {
             "ping" => {
                 let _ = params.first().and_then(|v| v.as_i64()).ok_or_else(|| {
-                    RpcError::Protocol("Expected integer parameter for ping".into())
+                    RpcError::Service(ServiceError {
+                        name: "InvalidParams".to_owned(),
+                        value: Value::from("Expected integer parameter for ping"),
+                    })
                 })?;
                 let mut count = self.pong_counter.lock().await;
                 *count += 1;
                 Ok(Value::Boolean(true))
             }
-            _ => Err(RpcError::Protocol(
-                format!("PingPongService: Unknown method: {}", method).into(),
-            )),
+            _ => Err(RpcError::Service(ServiceError::method_not_found(method))),
         }
     }
 }

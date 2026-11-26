@@ -69,20 +69,28 @@ impl Connection for TestServer {
         match method {
             "add" => {
                 if let [a, b] = params.as_slice() {
-                    let a = a.as_i64().ok_or_else(|| {
-                        RpcError::Protocol("First parameter must be an integer".into())
-                    })?;
-                    let b = b.as_i64().ok_or_else(|| {
-                        RpcError::Protocol("Second parameter must be an integer".into())
-                    })?;
+                    let a = a
+                        .as_i64()
+                        .ok_or_else(|| invalid_params("First parameter must be an integer"))?;
+                    let b = b
+                        .as_i64()
+                        .ok_or_else(|| invalid_params("Second parameter must be an integer"))?;
                     Ok(Value::from(a + b))
                 } else {
-                    Err(RpcError::Protocol("Expected two parameters".into()))
+                    Err(invalid_params("Expected two parameters"))
                 }
             }
             _ => Err(RpcError::Service(ServiceError::method_not_found(method))),
         }
     }
+}
+
+/// Builds the service error that the test server returns for bad params.
+fn invalid_params(message: &str) -> RpcError {
+    RpcError::Service(ServiceError {
+        name: "InvalidParams".to_owned(),
+        value: Value::from(message),
+    })
 }
 
 #[derive(Clone)]
@@ -274,28 +282,17 @@ async fn test_server_local_addr_reports_configuration_state() -> Result<()> {
 
 #[tokio::test]
 async fn test_client_request_from_connected() -> Result<()> {
-    let timeout_duration = Duration::from_secs(5); // 5 second timeout
-
-    let result = timeout(timeout_duration, async {
+    timeout(Duration::from_secs(5), async {
         let (test_client, connected_rx) = TestClientConnect::new();
         let (_client, server_handle) = setup_server_and_client(test_client).await?;
 
-        let connected = connected_rx
-            .await
-            .map_err(|_| RpcError::Protocol("Connected method dropped unexpectedly".into()));
+        connected_rx.await.expect("connected callback signals");
 
         server_handle.shutdown();
-        server_handle.join().await?;
-
-        connected
+        server_handle.join().await
     })
-    .await;
-
-    match result {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(e),
-        Err(_) => Err(RpcError::Protocol("Test timed out".into())),
-    }
+    .await
+    .expect("test finishes in time")
 }
 
 #[tokio::test]

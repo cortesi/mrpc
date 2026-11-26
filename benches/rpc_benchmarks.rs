@@ -3,7 +3,7 @@
 use std::{future::Future, hint::black_box, path::PathBuf};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use mrpc::{Client, Connection, Result, RpcError, RpcSender, Server};
+use mrpc::{Client, Connection, Result, RpcError, RpcSender, Server, ServiceError};
 use rmpv::Value;
 use tempfile::tempdir;
 use tokio::runtime::Runtime;
@@ -27,9 +27,7 @@ impl Connection for BenchService {
                 let b = params[1].as_i64().unwrap();
                 Ok(Value::Integer((a + b).into()))
             }
-            _ => Err(RpcError::Protocol(
-                format!("Unknown method: {}", method).into(),
-            )),
+            _ => Err(RpcError::Service(ServiceError::method_not_found(method))),
         }
     }
 }

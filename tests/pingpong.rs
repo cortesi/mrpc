@@ -5,7 +5,7 @@
 use std::{error::Error, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use mrpc::{self, Client, Connection, RpcError, RpcSender, Server};
+use mrpc::{self, Client, Connection, RpcError, RpcSender, Server, ServiceError};
 use rmpv::Value;
 use tempfile::tempdir;
 use tokio::{
@@ -36,9 +36,7 @@ impl Connection for PingService {
         method: &str,
         _params: Vec<Value>,
     ) -> mrpc::Result<Value> {
-        Err(RpcError::Protocol(
-            format!("PingService: Unknown method: {}", method).into(),
-        ))
+        Err(RpcError::Service(ServiceError::method_not_found(method)))
     }
 
     async fn handle_notification(
@@ -87,9 +85,7 @@ impl Connection for PongService {
                     .await?;
                 Ok(Value::Boolean(true))
             }
-            _ => Err(RpcError::Protocol(
-                format!("PongService: Unknown method: {}", method).into(),
-            )),
+            _ => Err(RpcError::Service(ServiceError::method_not_found(method))),
         }
     }
 }
@@ -123,8 +119,8 @@ async fn test_pingpong() -> Result<(), Box<dyn Error>> {
 
     timeout(Duration::from_secs(5), done_rx)
         .await
-        .map_err(|_| RpcError::Protocol("Timed out waiting for pongs".into()))?
-        .map_err(|_| RpcError::Protocol("Pong signal dropped unexpectedly".into()))?;
+        .expect("pongs arrive in time")
+        .expect("pong signal is sent");
 
     let final_pong_count = *pong_count.lock().await;
     let final_connected_count = *ping_service.connected_count.lock().await;

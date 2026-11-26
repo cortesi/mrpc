@@ -2,7 +2,7 @@
 
 use std::{error::Error, fs, path::Path, result};
 
-use mrpc::{Connection, Result, RpcSender, Server};
+use mrpc::{Connection, Result, RpcError, RpcSender, Server, ServiceError};
 use rmpv::Value;
 
 /// Simple echo service.
@@ -22,9 +22,7 @@ impl Connection for SimpleService {
                 println!("Received echo request with params: {:?}", params);
                 Ok(params[0].clone())
             }
-            _ => Err(mrpc::RpcError::Protocol(
-                format!("Unknown method: {}", method).into(),
-            )),
+            _ => Err(RpcError::Service(ServiceError::method_not_found(method))),
         }
     }
 }
