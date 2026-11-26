@@ -126,12 +126,12 @@ struct UnixListener {
 impl UnixListener {
     /// Binds a Unix listener to the given path.
     async fn bind<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let path_str = path.as_ref().to_string_lossy();
-        trace!("Binding Unix listener to path: {}", path_str);
-        let listener = TokioUnixListener::bind(&path)?;
+        let path = path.as_ref();
+        trace!("Binding Unix listener to path: {}", path.display());
+        let listener = TokioUnixListener::bind(path)?;
         Ok(Self {
             inner: listener,
-            path: path.as_ref().to_path_buf(),
+            path: path.to_path_buf(),
         })
     }
 }
@@ -423,11 +423,11 @@ impl Client {
         P: AsRef<Path>,
         T: Connection,
     {
-        let path_str = path.as_ref().to_string_lossy().to_string();
+        let path = path.as_ref();
         let stream = UnixStream::connect(path)
             .await
             .map_err(|source| RpcError::Connect { source })?;
-        trace!("Unix connection established to: {:?}", path_str);
+        trace!("Unix connection established to: {}", path.display());
         Self::from_stream(stream, service).await
     }
 
