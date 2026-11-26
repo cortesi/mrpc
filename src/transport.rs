@@ -424,41 +424,6 @@ impl Client {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
         T: Connection,
     {
-        Self::new(stream, service).await
-    }
-
-    /// Creates a new client connected to a Unix domain socket.
-    pub async fn connect_unix<P, T>(path: P, service: T) -> Result<Self>
-    where
-        P: AsRef<Path>,
-        T: Connection,
-    {
-        let path_str = path.as_ref().to_string_lossy().to_string();
-        let stream = UnixStream::connect(path)
-            .await
-            .map_err(|source| RpcError::Connect { source })?;
-        trace!("Unix connection established to: {:?}", path_str);
-        Self::new(stream, service).await
-    }
-
-    /// Creates a new client connected to a TCP address.
-    pub async fn connect_tcp<T>(addr: &str, service: T) -> Result<Self>
-    where
-        T: Connection,
-    {
-        let stream = TcpStream::connect(addr)
-            .await
-            .map_err(|source| RpcError::Connect { source })?;
-        trace!("TCP connection established to: {}", addr);
-        Self::new(stream, service).await
-    }
-
-    /// Creates a new client from an existing RPC connection.
-    async fn new<S, T>(stream: S, service: T) -> Result<Self>
-    where
-        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-        T: Connection,
-    {
         let runtime = ConnectionRuntime::new(stream, service);
         let shutdown_tx = runtime.shutdown_sender();
         let rpc_sender = runtime.sender();
@@ -480,6 +445,32 @@ impl Client {
             handle: Some(handler_task),
             shutdown_tx,
         })
+    }
+
+    /// Creates a new client connected to a Unix domain socket.
+    pub async fn connect_unix<P, T>(path: P, service: T) -> Result<Self>
+    where
+        P: AsRef<Path>,
+        T: Connection,
+    {
+        let path_str = path.as_ref().to_string_lossy().to_string();
+        let stream = UnixStream::connect(path)
+            .await
+            .map_err(|source| RpcError::Connect { source })?;
+        trace!("Unix connection established to: {:?}", path_str);
+        Self::from_stream(stream, service).await
+    }
+
+    /// Creates a new client connected to a TCP address.
+    pub async fn connect_tcp<T>(addr: &str, service: T) -> Result<Self>
+    where
+        T: Connection,
+    {
+        let stream = TcpStream::connect(addr)
+            .await
+            .map_err(|source| RpcError::Connect { source })?;
+        trace!("TCP connection established to: {}", addr);
+        Self::from_stream(stream, service).await
     }
 
     /// Sends an RPC request to the server. Convenience method for
