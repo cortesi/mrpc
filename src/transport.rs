@@ -443,18 +443,26 @@ impl Client {
 
     /// Sends an RPC request to the server. Convenience method for
     /// `RpcSender::send_request`.
-    pub async fn send_request(&self, method: &str, params: &[Value]) -> Result<Value> {
+    pub async fn send_request(&self, method: &str, params: impl Into<Vec<Value>>) -> Result<Value> {
         self.sender.send_request(method, params).await
     }
 
     /// Queues an RPC request and returns a handle with the assigned msgid.
-    pub async fn start_request(&self, method: &str, params: &[Value]) -> Result<RequestHandle> {
+    pub async fn start_request(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> Result<RequestHandle> {
         self.sender.start_request(method, params).await
     }
 
     /// Sends an RPC notification to the server. Convenience method for
     /// `RpcSender::send_notification`.
-    pub async fn send_notification(&self, method: &str, params: &[Value]) -> Result<()> {
+    pub async fn send_notification(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> Result<()> {
         self.sender.send_notification(method, params).await
     }
 

@@ -173,11 +173,19 @@ impl Client {
 
     /// Sends an RPC notification to the server. Convenience method for
     /// `RpcSender::send_notification`.
-    pub async fn send_notification(&self, method: &str, params: &[Value]) -> crate::Result<()>;
+    pub async fn send_notification(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> crate::Result<()>;
 
     /// Sends an RPC request to the server. Convenience method for
     /// `RpcSender::send_request`.
-    pub async fn send_request(&self, method: &str, params: &[Value]) -> crate::Result<Value>;
+    pub async fn send_request(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> crate::Result<Value>;
 
     /// Returns a sender for issuing RPC requests and notifications.
     pub fn sender(&self) -> RpcSender;
@@ -189,7 +197,7 @@ impl Client {
     pub async fn start_request(
         &self,
         method: &str,
-        params: &[Value],
+        params: impl Into<Vec<Value>>,
     ) -> crate::Result<RequestHandle>;
 }
 
@@ -439,21 +447,32 @@ impl RpcSender {
     ///
     /// Returns once the connection accepts the notification for sending. A
     /// later write failure goes to the log, not to the caller.
-    pub async fn send_notification(&self, method: &str, params: &[Value]) -> crate::Result<()>;
+    pub async fn send_notification(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> crate::Result<()>;
 
     /// Sends an RPC request and waits for the response. Equivalent to
     /// [`start_request`](Self::start_request) followed by awaiting the
     /// returned handle; the id is not exposed.
-    pub async fn send_request(&self, method: &str, params: &[Value]) -> crate::Result<Value>;
+    pub async fn send_request(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> crate::Result<Value>;
 
     /// Queues an RPC request and returns a [`RequestHandle`] that carries
     /// the assigned `msgid` and yields the response when awaited. The
     /// method returns as soon as the request is accepted by the channel,
     /// so callers see the id before the response arrives.
+    ///
+    /// `params` can be an owned `Vec`, which moves, or an array or slice
+    /// reference, which is copied.
     pub async fn start_request(
         &self,
         method: &str,
-        params: &[Value],
+        params: impl Into<Vec<Value>>,
     ) -> crate::Result<RequestHandle>;
 }
 

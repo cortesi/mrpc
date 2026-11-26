@@ -88,14 +88,21 @@ impl RpcSender {
     /// the assigned `msgid` and yields the response when awaited. The
     /// method returns as soon as the request is accepted by the channel,
     /// so callers see the id before the response arrives.
-    pub async fn start_request(&self, method: &str, params: &[Value]) -> Result<RequestHandle> {
+    ///
+    /// `params` can be an owned `Vec`, which moves, or an array or slice
+    /// reference, which is copied.
+    pub async fn start_request(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> Result<RequestHandle> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (response_sender, response_receiver) = oneshot::channel();
         self.sender
             .send(ClientMessage::Request {
                 id,
                 method: method.to_string(),
-                params: params.to_vec(),
+                params: params.into(),
                 response_sender,
             })
             .await
@@ -109,7 +116,7 @@ impl RpcSender {
     /// Sends an RPC request and waits for the response. Equivalent to
     /// [`start_request`](Self::start_request) followed by awaiting the
     /// returned handle; the id is not exposed.
-    pub async fn send_request(&self, method: &str, params: &[Value]) -> Result<Value> {
+    pub async fn send_request(&self, method: &str, params: impl Into<Vec<Value>>) -> Result<Value> {
         self.start_request(method, params).await?.response().await
     }
 
@@ -117,11 +124,15 @@ impl RpcSender {
     ///
     /// Returns once the connection accepts the notification for sending. A
     /// later write failure goes to the log, not to the caller.
-    pub async fn send_notification(&self, method: &str, params: &[Value]) -> Result<()> {
+    pub async fn send_notification(
+        &self,
+        method: &str,
+        params: impl Into<Vec<Value>>,
+    ) -> Result<()> {
         self.sender
             .send(ClientMessage::Notification {
                 method: method.to_string(),
-                params: params.to_vec(),
+                params: params.into(),
             })
             .await
             .map_err(|_| RpcError::Disconnect { source: None })
@@ -135,7 +146,7 @@ impl RpcSender {
         Resp: DeserializeOwned,
     {
         let params = serialize_params(req)?;
-        let value = self.send_request(method, &params).await?;
+        let value = self.send_request(method, params).await?;
         deserialize_value(&value)
     }
 
@@ -146,7 +157,7 @@ impl RpcSender {
         Req: Serialize,
     {
         let params = serialize_params(req)?;
-        self.send_notification(method, &params).await
+        self.send_notification(method, params).await
     }
 
     /// Sends a typed request under its declared method.
