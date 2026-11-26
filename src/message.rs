@@ -68,17 +68,23 @@ pub struct Notification {
 impl Message {
     /// Converts the message to a MessagePack-RPC compatible Value.
     pub fn to_value(&self) -> Value {
+        self.clone().into_value()
+    }
+
+    /// Converts the message to a MessagePack-RPC compatible Value, and moves
+    /// its fields instead of copying them.
+    pub(crate) fn into_value(self) -> Value {
         match self {
             Self::Request(req) => Value::Array(vec![
                 Value::Integer(REQUEST_MESSAGE.into()),
                 Value::Integer(req.id.into()),
-                Value::String(req.method.clone().into()),
-                Value::Array(req.params.clone()),
+                Value::String(req.method.into()),
+                Value::Array(req.params),
             ]),
             Self::Response(resp) => {
-                let (error, result) = match &resp.result {
-                    Ok(value) => (Value::Nil, value.clone()),
-                    Err(error) => (error.clone(), Value::Nil),
+                let (error, result) = match resp.result {
+                    Ok(value) => (Value::Nil, value),
+                    Err(error) => (error, Value::Nil),
                 };
                 Value::Array(vec![
                     Value::Integer(RESPONSE_MESSAGE.into()),
@@ -89,8 +95,8 @@ impl Message {
             }
             Self::Notification(notif) => Value::Array(vec![
                 Value::Integer(NOTIFICATION_MESSAGE.into()),
-                Value::String(notif.method.clone().into()),
-                Value::Array(notif.params.clone()),
+                Value::String(notif.method.into()),
+                Value::Array(notif.params),
             ]),
         }
     }

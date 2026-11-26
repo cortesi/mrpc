@@ -20,9 +20,9 @@ use async_trait::async_trait;
 use bytes::{Buf, BytesMut};
 #[cfg(feature = "serde")]
 use rmp_serde::decode::Error as RmpSerdeDecodeError;
-use rmpv::{Value, decode};
 #[cfg(feature = "serde")]
-use rmpv::{decode::read_value, encode::write_value};
+use rmpv::decode::read_value;
+use rmpv::{Value, decode, encode::write_value};
 #[cfg(feature = "serde")]
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
@@ -403,7 +403,7 @@ async fn serve_request<S, T>(
         .await;
     let response = response_from_request_result(request.id, result);
     let mut conn = connection.lock().await;
-    if let Err(e) = conn.write_message(&Message::Response(response)).await {
+    if let Err(e) = conn.write_message(Message::Response(response)).await {
         error!("Error writing response: {}", e);
     }
 }
@@ -779,10 +779,10 @@ where
     }
 
     /// Encodes and writes a message to the stream.
-    async fn write_message(&mut self, message: &Message) -> Result<()> {
+    async fn write_message(&mut self, message: Message) -> Result<()> {
         trace!("sending message: {:?}", message);
         let mut buffer = Vec::new();
-        message.encode(&mut buffer)?;
+        write_value(&mut buffer, &message.into_value())?;
         self.write_half.write_all(&buffer).await?;
         self.write_half.flush().await?;
         Ok(())
@@ -801,7 +801,7 @@ where
     ) {
         self.pending_requests.insert(id, response_sender);
         let request = Request { id, method, params };
-        if let Err(error) = self.write_message(&Message::Request(request)).await
+        if let Err(error) = self.write_message(Message::Request(request)).await
             && let Some(sender) = self.pending_requests.remove(&id)
         {
             // Receiver may be dropped if caller gave up waiting; ignore send
@@ -813,7 +813,7 @@ where
     /// Sends an RPC notification (no response expected).
     async fn send_notification(&mut self, method: String, params: Vec<Value>) -> Result<()> {
         let notification = Notification { method, params };
-        self.write_message(&Message::Notification(notification))
+        self.write_message(Message::Notification(notification))
             .await
     }
 }
@@ -938,7 +938,7 @@ mod tests {
                 panic!("expected client request");
             };
             server
-                .write_message(&Message::Response(Response {
+                .write_message(Message::Response(Response {
                     id: request.id,
                     result: Ok(Value::from(42)),
                 }))
