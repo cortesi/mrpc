@@ -234,10 +234,16 @@ pub fn serialize_params<Req>(req: &Req) -> Result<Vec<Value>>
 where
     Req: Serialize,
 {
-    let value = serialize_value(req)?;
-    match value {
-        Value::Array(values) => Ok(values),
-        value => Ok(vec![value]),
+    Ok(into_params(serialize_value(req)?))
+}
+
+#[cfg(feature = "serde")]
+/// Spreads an array payload into a params list, and wraps any other payload
+/// as one parameter.
+fn into_params(payload: Value) -> Vec<Value> {
+    match payload {
+        Value::Array(values) => values,
+        value => vec![value],
     }
 }
 
@@ -351,11 +357,7 @@ where
             let method = method
                 .into_str()
                 .ok_or_else(|| RpcError::Protocol(ProtocolError::InvalidServiceEnum))?;
-            let params = match payload {
-                Value::Array(values) => values,
-                value => vec![value],
-            };
-            Ok((method, params))
+            Ok((method, into_params(payload)))
         }
         _ => Err(RpcError::Protocol(ProtocolError::InvalidServiceEnum)),
     }
