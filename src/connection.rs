@@ -447,15 +447,9 @@ async fn handle_client_messages<S>(
 
 /// Builds the wire response for a completed service request.
 fn response_from_request_result(id: u32, result: Result<Value>) -> Response {
-    match result {
-        Ok(value) => Response {
-            id,
-            result: Ok(value),
-        },
-        Err(error) => Response {
-            id,
-            result: Err(response_error_value(error)),
-        },
+    Response {
+        id,
+        result: result.map_err(response_error_value),
     }
 }
 
