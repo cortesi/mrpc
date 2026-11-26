@@ -68,7 +68,7 @@ async fn test_mrpc_compatibility_with_msgpack_rpc() -> Result<(), Box<dyn Error>
             .unwrap();
     }
 
-    // Check if our server received 10 pings
+    // Check that the server received every ping
     let final_count = *pong_counter.lock().await;
     assert_eq!(
         final_count, PINGS,
