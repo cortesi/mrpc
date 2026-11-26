@@ -63,13 +63,6 @@ pub enum ProtocolError {
     #[error("Expected exactly one parameter")]
     ExpectedSingleParameter,
 
-    /// A single-consumer resource was taken more than once.
-    #[error("Resource already taken: {resource}")]
-    ResourceAlreadyTaken {
-        /// The resource that was already taken.
-        resource: &'static str,
-    },
-
     /// A background task failed before completing normally.
     #[error("Task '{task}' failed: {source}")]
     TaskFailed {
