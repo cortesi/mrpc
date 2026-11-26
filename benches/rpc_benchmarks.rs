@@ -47,16 +47,16 @@ fn run_in_tokio<F: Future>(f: F) -> F::Output {
     rt.block_on(f)
 }
 
-/// Benchmarks the echo RPC method.
-fn bench_echo(c: &mut Criterion) {
-    c.bench_function("echo", |b| {
+/// Benchmarks one request to `method`, made against a fresh Unix socket
+/// server.
+fn bench_request(c: &mut Criterion, method: &str, params: &[Value]) {
+    c.bench_function(method, |b| {
         b.iter(|| {
             run_in_tokio(async {
                 let (socket_path, _temp_dir) = create_unix_socket_path();
 
-                let socket_path_clone = socket_path.clone();
                 let server = Server::from_fn(BenchService::default)
-                    .unix(socket_path_clone)
+                    .unix(&socket_path)
                     .await
                     .unwrap();
 
@@ -68,10 +68,7 @@ fn bench_echo(c: &mut Criterion) {
                     .await
                     .unwrap();
 
-                let result = client
-                    .send_request("echo", &[Value::String("hello".into())])
-                    .await
-                    .unwrap();
+                let result = client.send_request(method, params).await.unwrap();
 
                 server_handle.abort();
 
@@ -81,41 +78,18 @@ fn bench_echo(c: &mut Criterion) {
     });
 }
 
+/// Benchmarks the echo RPC method.
+fn bench_echo(c: &mut Criterion) {
+    bench_request(c, "echo", &[Value::String("hello".into())]);
+}
+
 /// Benchmarks the add RPC method.
 fn bench_add(c: &mut Criterion) {
-    c.bench_function("add", |b| {
-        b.iter(|| {
-            run_in_tokio(async {
-                let (socket_path, _temp_dir) = create_unix_socket_path();
-
-                let socket_path_clone = socket_path.clone();
-                let server = Server::from_fn(BenchService::default)
-                    .unix(socket_path_clone)
-                    .await
-                    .unwrap();
-
-                let server_handle = tokio::spawn(async move {
-                    server.run().await.unwrap();
-                });
-
-                let client = Client::connect_unix(&socket_path, BenchService)
-                    .await
-                    .unwrap();
-
-                let result = client
-                    .send_request(
-                        "add",
-                        &[Value::Integer(40.into()), Value::Integer(2.into())],
-                    )
-                    .await
-                    .unwrap();
-
-                server_handle.abort();
-
-                black_box(result)
-            })
-        })
-    });
+    bench_request(
+        c,
+        "add",
+        &[Value::Integer(40.into()), Value::Integer(2.into())],
+    );
 }
 
 criterion_group!(benches, bench_echo, bench_add);
