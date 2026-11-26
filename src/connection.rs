@@ -502,7 +502,7 @@ where
     /// Creates a runtime from a bidirectional stream and connection service.
     pub fn new(stream: S, service: T) -> Self {
         let (connection, message_receiver) = RpcConnection::new(stream);
-        let shutdown_tx = connection.shutdown_sender();
+        let shutdown_tx = connection.shutdown_tx.clone();
         let (sender, client_receiver) = mpsc::channel(100);
 
         Self {
@@ -731,7 +731,8 @@ where
     write_half: WriteHalf<S>,
     /// Pending requests awaiting responses.
     pending_requests: HashMap<u32, oneshot::Sender<Result<Value>>>,
-    /// Used to request shutdown of the background reader task.
+    /// Shutdown sender of the background reader task. Holding it keeps the
+    /// channel open for as long as the reader runs.
     shutdown_tx: watch::Sender<bool>,
     /// Background task reading and decoding incoming RPC messages.
     read_task: JoinHandle<()>,
@@ -756,11 +757,6 @@ where
             read_task,
         };
         (connection, message_receiver)
-    }
-
-    /// Returns a sender used to request shutdown of the background reader task.
-    fn shutdown_sender(&self) -> watch::Sender<bool> {
-        self.shutdown_tx.clone()
     }
 
     /// Handles an incoming response message, routing it to the appropriate
