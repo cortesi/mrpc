@@ -88,11 +88,6 @@ impl ConfiguredListener {
         self.local_addr
             .ok_or_else(|| RpcError::Protocol(ProtocolError::MissingSocketAddr))
     }
-
-    /// Splits the configured listener into its runtime pieces.
-    fn into_parts(self) -> (Box<dyn Listener<Stream = BoxedStream>>, Option<SocketAddr>) {
-        (self.listener, self.local_addr)
-    }
 }
 
 /// TCP listener for accepting RPC connections.
@@ -214,24 +209,14 @@ where
     /// Configures the server to listen on a TCP address.
     pub async fn tcp(mut self, addr: &str) -> Result<Self> {
         let tcp_listener = TcpListener::bind(addr).await?;
-        let local_addr = Some(tcp_listener.inner.local_addr()?);
-        self.configure_listener(
-            Box::new(ErasedListener {
-                inner: tcp_listener,
-            }),
-            local_addr,
-        );
+        let local_addr = tcp_listener.inner.local_addr()?;
+        self.configure_listener(tcp_listener, Some(local_addr));
         Ok(self)
     }
 
     /// Configures the server to listen on a Unix domain socket.
     pub async fn unix<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
-        self.configure_listener(
-            Box::new(ErasedListener {
-                inner: UnixListener::bind(path).await?,
-            }),
-            None,
-        );
+        self.configure_listener(UnixListener::bind(path).await?, None);
         Ok(self)
     }
 
@@ -240,7 +225,7 @@ where
     where
         L: Listener,
     {
-        self.configure_listener(Box::new(ErasedListener { inner: listener }), None);
+        self.configure_listener(listener, None);
         Ok(self)
     }
 
@@ -251,9 +236,10 @@ where
             listener,
         } = self;
 
-        let listener =
-            listener.ok_or_else(|| RpcError::Protocol(ProtocolError::ListenerNotConfigured))?;
-        let (listener, local_addr) = listener.into_parts();
+        let ConfiguredListener {
+            listener,
+            local_addr,
+        } = listener.ok_or_else(|| RpcError::Protocol(ProtocolError::ListenerNotConfigured))?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let task =
             tokio::spawn(
@@ -272,14 +258,11 @@ where
         self.spawn().await?.join().await
     }
 
-    /// Stores a configured listener and any address metadata it exposes.
-    fn configure_listener(
-        &mut self,
-        listener: Box<dyn Listener<Stream = BoxedStream>>,
-        local_addr: Option<SocketAddr>,
-    ) {
+    /// Stores a listener, with its stream type erased, and any address
+    /// metadata it exposes.
+    fn configure_listener<L: Listener>(&mut self, listener: L, local_addr: Option<SocketAddr>) {
         self.listener = Some(ConfiguredListener {
-            listener,
+            listener: Box::new(ErasedListener { inner: listener }),
             local_addr,
         });
     }
