@@ -273,6 +273,9 @@ where
 }
 
 /// A handle for controlling a running server.
+///
+/// Dropping the handle detaches the server: it keeps running, and nothing can
+/// stop it. Call [`shutdown`](Self::shutdown) first to stop it.
 #[derive(Debug)]
 pub struct ServerHandle {
     /// Used to signal shutdown to the accept loop.
@@ -380,6 +383,8 @@ where
 }
 
 /// RPC client for connecting to a server over TCP or Unix domain sockets.
+///
+/// Dropping the client closes its connection.
 #[derive(Debug)]
 pub struct Client {
     /// Sender for sending RPC requests and notifications.
@@ -396,7 +401,8 @@ impl Client {
         self.sender.clone()
     }
 
-    /// Creates a new client from any bidirectional stream.
+    /// Creates a new client from any bidirectional stream, and spawns its
+    /// connection runtime on the current tokio runtime.
     pub fn from_stream<S, T>(stream: S, service: T) -> Self
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,

@@ -124,6 +124,8 @@ pub trait ServiceCall: Serialize {
 }
 
 /// RPC client for connecting to a server over TCP or Unix domain sockets.
+///
+/// Dropping the client closes its connection.
 #[derive(Debug)]
 pub struct Client {/* private fields */}
 
@@ -154,7 +156,8 @@ impl Client {
         P: AsRef<Path>,
         T: Connection;
 
-    /// Creates a new client from any bidirectional stream.
+    /// Creates a new client from any bidirectional stream, and spawns its
+    /// connection runtime on the current tokio runtime.
     pub fn from_stream<S, T>(stream: S, service: T) -> Self
     where
         S: 'static + AsyncRead + AsyncWrite + Send + Unpin,
@@ -195,7 +198,10 @@ impl Drop for Client {}
 /// The message loop of one live connection, and the state that it owns.
 ///
 /// [`Client`](crate::Client) and [`Server`](crate::Server) run one runtime for
-/// each connection. Take a [`sender`](Self::sender) or a
+/// each connection. Use a runtime directly to run a connection on a task that
+/// you own and to see how it ends;
+/// [`Client::from_stream`](crate::Client::from_stream) spawns one and manages
+/// it for you. Take a [`sender`](Self::sender) or a
 /// [`shutdown_sender`](Self::shutdown_sender) before [`run`](Self::run)
 /// consumes the runtime.
 pub struct ConnectionRuntime<S, T: Connection>
@@ -435,6 +441,9 @@ impl RpcSender {
         Req: Serialize;
 
     /// Sends an RPC notification without waiting for a response.
+    ///
+    /// Returns once the connection accepts the notification for sending. A
+    /// later write failure goes to the log, not to the caller.
     pub async fn send_notification(&self, method: &str, params: &[Value]) -> crate::Result<()>;
 
     /// Sends an RPC request and waits for the response. Equivalent to
@@ -509,6 +518,9 @@ where
 }
 
 /// A handle for controlling a running server.
+///
+/// Dropping the handle detaches the server: it keeps running, and nothing can
+/// stop it. Call [`shutdown`](Self::shutdown) first to stop it.
 #[derive(Debug)]
 pub struct ServerHandle {/* private fields */}
 

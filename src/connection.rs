@@ -111,6 +111,9 @@ impl RpcSender {
     }
 
     /// Sends an RPC notification without waiting for a response.
+    ///
+    /// Returns once the connection accepts the notification for sending. A
+    /// later write failure goes to the log, not to the caller.
     pub async fn send_notification(&self, method: &str, params: &[Value]) -> Result<()> {
         self.sender
             .send(ClientMessage::Notification {
@@ -472,7 +475,10 @@ fn response_error_value(error: RpcError) -> Value {
 /// The message loop of one live connection, and the state that it owns.
 ///
 /// [`Client`](crate::Client) and [`Server`](crate::Server) run one runtime for
-/// each connection. Take a [`sender`](Self::sender) or a
+/// each connection. Use a runtime directly to run a connection on a task that
+/// you own and to see how it ends;
+/// [`Client::from_stream`](crate::Client::from_stream) spawns one and manages
+/// it for you. Take a [`sender`](Self::sender) or a
 /// [`shutdown_sender`](Self::shutdown_sender) before [`run`](Self::run)
 /// consumes the runtime.
 pub struct ConnectionRuntime<S, T: Connection>
