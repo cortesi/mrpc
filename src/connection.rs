@@ -527,7 +527,7 @@ where
         self.rpc_sender.clone()
     }
 
-    /// Returns a handle that ends the connection when it requests shutdown.
+    /// Returns a handle that requests shutdown of this connection.
     pub fn shutdown_handle(&self) -> ShutdownHandle {
         self.shutdown.clone()
     }

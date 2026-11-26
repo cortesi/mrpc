@@ -58,7 +58,7 @@ pub fn channel() -> (ShutdownHandle, ShutdownSignal) {
 mod tests {
     use std::time::Duration;
 
-    use tokio::time::timeout;
+    use tokio::{task, time::timeout};
 
     use super::*;
 
@@ -71,6 +71,11 @@ mod tests {
             signal.requested().await;
             signal
         });
+        // On this current-thread runtime, the yield lets the waiter run until
+        // it waits.
+        task::yield_now().await;
+        assert!(!waiter.is_finished(), "signal resolved without a request");
+
         handle.shutdown();
         let signal = timeout(Duration::from_secs(1), waiter)
             .await

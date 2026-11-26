@@ -333,11 +333,10 @@ async fn test_dropped_server_handle_leaves_accept_loop_idle() -> Result<()> {
         task::yield_now().await;
     }
 
-    // The loop calls accept on each pass. An idle loop calls it at most
-    // twice: the closed channel can cancel the first call, and the loop then
-    // waits on the second. A loop that spins on the closed channel calls it
-    // many times.
+    // The loop calls accept on each pass. The dropped handle never ends the
+    // wait for shutdown, so an idle loop calls accept once and waits on it. A
+    // loop that spins on the closed channel calls it many times.
     let accepts = accepts.load(Ordering::SeqCst);
-    assert!(accepts <= 2, "accept loop called accept {accepts} times");
+    assert_eq!(accepts, 1, "accept loop called accept {accepts} times");
     Ok(())
 }

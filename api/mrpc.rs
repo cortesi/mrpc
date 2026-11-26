@@ -156,7 +156,8 @@ impl Client {
         T: Connection;
 
     /// Creates a new client from any bidirectional stream, and spawns its
-    /// connection runtime on the current tokio runtime.
+    /// connection runtime on the current tokio runtime. Panics outside a
+    /// tokio runtime.
     pub fn from_stream<S, T>(stream: S, service: T) -> Self
     where
         S: 'static + AsyncRead + AsyncWrite + Send + Unpin,
@@ -222,7 +223,7 @@ where
     /// Returns a sender for issuing RPC requests and notifications.
     pub fn sender(&self) -> RpcSender;
 
-    /// Returns a handle that ends the connection when it requests shutdown.
+    /// Returns a handle that requests shutdown of this connection.
     pub fn shutdown_handle(&self) -> ShutdownHandle;
 }
 
@@ -501,13 +502,16 @@ where
     /// Starts the server and begins accepting connections.
     pub async fn run(self) -> crate::Result<()>;
 
-    /// Starts the server and returns a handle for lifecycle control.
+    /// Spawns the accept loop on the current tokio runtime, and returns a
+    /// handle for lifecycle control. Panics outside a tokio runtime.
     pub fn spawn(self) -> crate::Result<ServerHandle>;
 
     /// Configures the server to listen on a TCP address.
     pub async fn tcp(self, addr: &str) -> crate::Result<Self>;
 
     /// Configures the server to listen on a Unix domain socket.
+    ///
+    /// Binds the socket at once, so it panics outside a tokio runtime.
     pub fn unix<P: AsRef<Path>>(self, path: P) -> crate::Result<Self>;
 
     /// Configures the server to accept connections from a custom listener.

@@ -208,6 +208,8 @@ where
     }
 
     /// Configures the server to listen on a Unix domain socket.
+    ///
+    /// Binds the socket at once, so it panics outside a tokio runtime.
     pub fn unix<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
         self.configure_listener(UnixListener::bind(path)?, None);
         Ok(self)
@@ -222,7 +224,8 @@ where
         self
     }
 
-    /// Starts the server and returns a handle for lifecycle control.
+    /// Spawns the accept loop on the current tokio runtime, and returns a
+    /// handle for lifecycle control. Panics outside a tokio runtime.
     pub fn spawn(self) -> Result<ServerHandle> {
         let Self {
             connection_maker,
@@ -392,7 +395,8 @@ impl Client {
     }
 
     /// Creates a new client from any bidirectional stream, and spawns its
-    /// connection runtime on the current tokio runtime.
+    /// connection runtime on the current tokio runtime. Panics outside a
+    /// tokio runtime.
     pub fn from_stream<S, T>(stream: S, service: T) -> Self
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
