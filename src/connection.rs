@@ -89,8 +89,8 @@ impl RpcSender {
     /// method returns as soon as the request is accepted by the channel,
     /// so callers see the id before the response arrives.
     ///
-    /// `params` can be an owned `Vec`, which moves, or an array or slice
-    /// reference, which is copied.
+    /// `params` can be an owned `Vec` or array, which moves its values, or a
+    /// slice or array reference, which clones them.
     pub async fn start_request(
         &self,
         method: &str,
@@ -1071,7 +1071,7 @@ mod tests {
         assert_eq!(response.id, 11);
         assert_eq!(
             response.result,
-            Err(Value::String("Internal error: Depth limit exceeded".into(),)),
+            Err(Value::String("Internal error: Depth limit exceeded".into())),
         );
     }
 }
