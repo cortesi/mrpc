@@ -1,8 +1,8 @@
 //! Typed calls using `mrpc`'s `serde` feature.
 
 use mrpc::{
-    Client, Connection, Result, RpcSender, Server, Value, deserialize_param, deserialize_params,
-    serialize_value,
+    Client, Connection, Result, RpcError, RpcSender, Server, ServiceError, Value,
+    deserialize_param, deserialize_params, serialize_value,
 };
 
 // snips-start: server
@@ -34,7 +34,7 @@ impl Connection for SerdeService {
     ) -> Result<Value> {
         match method {
             "add" => add(params),
-            _ => unreachable!(),
+            _ => Err(RpcError::Service(ServiceError::method_not_found(method))),
         }
     }
 
