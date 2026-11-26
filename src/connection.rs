@@ -417,7 +417,11 @@ where
 
     /// Runs the connection handler, processing messages until the connection
     /// closes.
-    async fn run(&self, client_receiver: mpsc::Receiver<ClientMessage>) -> Result<()> {
+    async fn run(
+        &self,
+        mut receiver: mpsc::Receiver<Result<Message>>,
+        client_receiver: mpsc::Receiver<ClientMessage>,
+    ) -> Result<()> {
         let rpc_sender_clone = self.rpc_sender.clone();
 
         // Run the connected handler concurrently so it can send messages
@@ -428,10 +432,6 @@ where
         }));
 
         let mut connected_done = false;
-        let mut receiver = {
-            let mut conn = self.connection.lock().await;
-            conn.take_receiver()?
-        };
 
         // Clone Arc<Mutex<RpcConnection>> for the client message handling task
         let connection_clone = self.connection.clone();
@@ -613,6 +613,8 @@ where
 {
     /// The connection handler that processes inbound and outbound messages.
     handler: ConnectionHandler<S, T>,
+    /// Messages decoded from the stream by the background reader.
+    message_receiver: mpsc::Receiver<Result<Message>>,
     /// Client-side messages queued for the handler to send on the wire.
     client_receiver: mpsc::Receiver<ClientMessage>,
     /// Sender exposed to callers for issuing requests and notifications.
@@ -628,7 +630,7 @@ where
 {
     /// Creates a runtime from a bidirectional stream and connection service.
     pub fn new(stream: S, service: T) -> Self {
-        let connection = RpcConnection::new(stream);
+        let (connection, message_receiver) = RpcConnection::new(stream);
         let shutdown_tx = connection.shutdown_sender();
         let (sender, client_receiver) = mpsc::channel(100);
         let rpc_sender = RpcSender::new(sender);
@@ -636,6 +638,7 @@ where
 
         Self {
             handler,
+            message_receiver,
             client_receiver,
             rpc_sender,
             shutdown_tx,
@@ -657,10 +660,11 @@ where
     pub async fn run(self) -> Result<()> {
         let Self {
             handler,
+            message_receiver,
             client_receiver,
             ..
         } = self;
-        handler.run(client_receiver).await
+        handler.run(message_receiver, client_receiver).await
     }
 }
 
@@ -771,8 +775,6 @@ struct RpcConnection<S>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    /// Receiver for incoming messages.
-    message_receiver: Option<mpsc::Receiver<Result<Message>>>,
     /// Write half of the stream.
     write_half: WriteHalf<S>,
     /// Pending requests awaiting responses.
@@ -787,8 +789,9 @@ impl<S> RpcConnection<S>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
-    /// Creates a new RpcConnection with the given stream.
-    fn new(stream: S) -> Self {
+    /// Creates a connection over `stream`, and returns it with the receiver of
+    /// the messages that its background reader decodes.
+    fn new(stream: S) -> (Self, mpsc::Receiver<Result<Message>>) {
         let (read_half, write_half) = split(stream);
         let (message_sender, message_receiver) = mpsc::channel(1000);
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -852,25 +855,18 @@ where
             }
         });
 
-        Self {
+        let connection = Self {
             write_half,
             pending_requests: HashMap::new(),
-            message_receiver: Some(message_receiver),
             shutdown_tx,
             read_task,
-        }
+        };
+        (connection, message_receiver)
     }
 
     /// Returns a sender used to request shutdown of the background reader task.
     fn shutdown_sender(&self) -> watch::Sender<bool> {
         self.shutdown_tx.clone()
-    }
-
-    /// Takes ownership of the message receiver channel.
-    fn take_receiver(&mut self) -> Result<mpsc::Receiver<Result<Message>>> {
-        self.message_receiver
-            .take()
-            .ok_or_else(|| RpcError::resource_already_taken("message receiver"))
     }
 
     /// Handles an incoming response message, routing it to the appropriate
@@ -968,8 +964,7 @@ mod tests {
         let sender = runtime.sender();
         let runtime_task = tokio::spawn(runtime.run());
         let server_task = tokio::spawn(async move {
-            let mut server = RpcConnection::new(server_stream);
-            let mut receiver = server.take_receiver().expect("server message receiver");
+            let (mut server, mut receiver) = RpcConnection::new(server_stream);
             let Some(Ok(Message::Request(request))) = receiver.recv().await else {
                 panic!("expected client request");
             };

@@ -313,11 +313,11 @@ mod tests {
 
     #[test]
     fn test_resource_already_taken_uses_protocol_error() {
-        let error = RpcError::resource_already_taken("message receiver");
+        let error = RpcError::resource_already_taken("client handler");
 
         match error {
             RpcError::Protocol(ProtocolError::ResourceAlreadyTaken { resource }) => {
-                assert_eq!(resource, "message receiver");
+                assert_eq!(resource, "client handler");
             }
             other => panic!("expected resource-taken error, got {other:?}"),
         }
