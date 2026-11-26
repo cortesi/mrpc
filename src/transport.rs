@@ -240,10 +240,7 @@ where
             local_addr,
         } = listener.ok_or_else(|| RpcError::Protocol(ProtocolError::ListenerNotConfigured))?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let task =
-            tokio::spawn(
-                async move { run_listener(listener, connection_maker, shutdown_rx).await },
-            );
+        let task = tokio::spawn(run_listener(listener, connection_maker, shutdown_rx));
 
         Ok(ServerHandle {
             shutdown_tx,
