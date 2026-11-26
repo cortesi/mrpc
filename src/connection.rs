@@ -746,66 +746,8 @@ where
     fn new(stream: S) -> (Self, mpsc::Receiver<Result<Message>>) {
         let (read_half, write_half) = split(stream);
         let (message_sender, message_receiver) = mpsc::channel(1000);
-        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-
-        let read_task = tokio::spawn(async move {
-            let mut read_half = read_half;
-            let mut buffer = BytesMut::with_capacity(8192);
-            let mut eof = false;
-
-            loop {
-                if *shutdown_rx.borrow() {
-                    break;
-                }
-
-                match try_decode_message(&buffer) {
-                    Ok(Some((message, consumed))) => {
-                        buffer.advance(consumed);
-                        if message_sender.send(Ok(message)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) if eof => {
-                        // Receiver dropped means handler exited; ignore send
-                        // errors.
-                        drop(
-                            message_sender
-                                .send(Err(RpcError::Disconnect { source: None }))
-                                .await,
-                        );
-                        break;
-                    }
-                    Ok(None) => {
-                        let read_result = tokio::select! {
-                            _ = shutdown_rx.changed() => {
-                                continue;
-                            }
-                            read_result = read_half.read_buf(&mut buffer) => {
-                                read_result
-                            }
-                        };
-                        match read_result {
-                            Ok(0) => {
-                                eof = true;
-                            }
-                            Ok(_) => {}
-                            Err(e) => {
-                                // Receiver dropped means handler exited; ignore
-                                // send errors.
-                                drop(message_sender.send(Err(RpcError::from(e))).await);
-                                break;
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        // Receiver dropped means handler exited; ignore send
-                        // errors.
-                        drop(message_sender.send(Err(e)).await);
-                        break;
-                    }
-                }
-            }
-        });
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let read_task = tokio::spawn(read_messages(read_half, message_sender, shutdown_rx));
 
         let connection = Self {
             write_half,
@@ -883,6 +825,49 @@ where
     fn drop(&mut self) {
         self.read_task.abort();
     }
+}
+
+/// Decodes messages from `read_half` into `message_sender` until shutdown is
+/// requested, the receiver closes, or the stream ends or fails. An end or a
+/// failure is sent as the last item.
+///
+/// The owning [`RpcConnection`] holds a shutdown sender and aborts this task
+/// on drop, so `changed()` cannot fail while the loop runs.
+async fn read_messages<R>(
+    mut read_half: R,
+    message_sender: mpsc::Sender<Result<Message>>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) where
+    R: AsyncRead + Unpin,
+{
+    let mut buffer = BytesMut::with_capacity(8192);
+    let error = loop {
+        if *shutdown_rx.borrow() {
+            return;
+        }
+        match try_decode_message(&buffer) {
+            Ok(Some((message, consumed))) => {
+                buffer.advance(consumed);
+                if message_sender.send(Ok(message)).await.is_err() {
+                    return;
+                }
+            }
+            Ok(None) => {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {}
+                    read_result = read_half.read_buf(&mut buffer) => match read_result {
+                        Ok(0) => break RpcError::Disconnect { source: None },
+                        Ok(_) => {}
+                        Err(e) => break RpcError::from(e),
+                    },
+                }
+            }
+            Err(e) => break e,
+        }
+    };
+    // The receiver closes when the runtime exits, and then nothing needs the
+    // error.
+    drop(message_sender.send(Err(error)).await);
 }
 
 /// Attempts to decode a single message from the beginning of `buffer`.
