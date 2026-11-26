@@ -2,7 +2,14 @@
 
 #![allow(clippy::tests_outside_test_module)]
 
-use std::{future::pending, sync::Arc, time::Duration};
+use std::{
+    future::pending,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use mrpc::{
@@ -30,6 +37,21 @@ impl Listener for OnceListener {
             Some(stream) => Ok(stream),
             None => pending::<Result<Self::Stream>>().await,
         }
+    }
+}
+
+/// A listener that never yields a stream and counts its accept calls.
+struct CountingListener {
+    accepts: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl Listener for CountingListener {
+    type Stream = DuplexStream;
+
+    async fn accept(&self) -> Result<Self::Stream> {
+        self.accepts.fetch_add(1, Ordering::SeqCst);
+        pending().await
     }
 }
 
@@ -297,5 +319,24 @@ async fn test_start_request_exposes_monotonic_ids() -> Result<()> {
 
     server_handle.shutdown();
     server_handle.join().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_dropped_server_handle_leaves_accept_loop_idle() -> Result<()> {
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let server = Server::from_fn(|| TestServer).with_listener(CountingListener {
+        accepts: Arc::clone(&accepts),
+    })?;
+    drop(server.spawn().await?);
+
+    for _ in 0..10 {
+        task::yield_now().await;
+    }
+
+    // The loop starts a new accept on each pass, so a loop that spins on the
+    // closed shutdown channel starts many.
+    let accepts = accepts.load(Ordering::SeqCst);
+    assert!(accepts <= 2, "accept loop spun {accepts} times");
     Ok(())
 }

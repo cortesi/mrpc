@@ -324,12 +324,17 @@ where
     T: Connection,
 {
     let mut connections = JoinSet::new();
+    // A dropped `ServerHandle` closes the channel without a shutdown signal.
+    // The server then keeps running, and the loop stops polling the channel.
+    let mut shutdown_open = true;
 
     loop {
         tokio::select! {
-            _ = shutdown_rx.changed() => {
-                if *shutdown_rx.borrow() {
-                    break;
+            changed = shutdown_rx.changed(), if shutdown_open => {
+                match changed {
+                    Ok(()) if *shutdown_rx.borrow() => break,
+                    Ok(()) => {}
+                    Err(_) => shutdown_open = false,
                 }
             }
             accepted = listener.accept() => {
