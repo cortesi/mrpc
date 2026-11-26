@@ -122,7 +122,7 @@ impl Connection for TestClientConnect {
 
 async fn setup_server_and_client<T: Connection>(service: T) -> Result<(Client, ServerHandle)> {
     let server = Server::from_fn(|| TestServer).tcp("127.0.0.1:0").await?;
-    let server_handle = server.spawn().await?;
+    let server_handle = server.spawn()?;
     let addr = server_handle.local_addr()?;
 
     let client = Client::connect_tcp(&addr.to_string(), service).await?;
@@ -187,7 +187,7 @@ async fn test_method_not_found() -> Result<()> {
 #[tokio::test]
 async fn test_default_connection_returns_method_not_found() -> Result<()> {
     let server = Server::from_fn(|| ()).tcp("127.0.0.1:0").await?;
-    let server_handle = server.spawn().await?;
+    let server_handle = server.spawn()?;
     let addr = server_handle.local_addr()?;
 
     let client = Client::connect_tcp(&addr.to_string(), ()).await?;
@@ -244,9 +244,9 @@ async fn test_duplex_transport() -> Result<()> {
     let server = Server::from_fn(|| TestServer).with_listener(OnceListener {
         stream: Mutex::new(Some(server_stream)),
     })?;
-    let server_handle = server.spawn().await?;
+    let server_handle = server.spawn()?;
 
-    let client = Client::from_stream(client_stream, ()).await?;
+    let client = Client::from_stream(client_stream, ())?;
     let result = client
         .send_request("add", &[Value::from(2), Value::from(4)])
         .await?;
@@ -328,7 +328,7 @@ async fn test_dropped_server_handle_leaves_accept_loop_idle() -> Result<()> {
     let server = Server::from_fn(|| TestServer).with_listener(CountingListener {
         accepts: Arc::clone(&accepts),
     })?;
-    drop(server.spawn().await?);
+    drop(server.spawn()?);
 
     // On this current-thread runtime, each yield lets the accept loop run
     // until it waits.

@@ -57,7 +57,6 @@ fn bench_request(c: &mut Criterion, method: &str, params: &[Value]) {
 
                 let server = Server::from_fn(BenchService::default)
                     .unix(&socket_path)
-                    .await
                     .unwrap();
 
                 let server_handle = tokio::spawn(async move {

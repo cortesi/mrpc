@@ -101,10 +101,8 @@ async fn test_pingpong() -> Result<(), Box<dyn Error>> {
     let socket_path = temp_dir.path().join("pong.sock");
 
     // Set up the Pong server
-    let server: Server<PongService> = Server::from_fn(PongService::default)
-        .unix(&socket_path)
-        .await?;
-    let server_handle = server.spawn().await?;
+    let server: Server<PongService> = Server::from_fn(PongService::default).unix(&socket_path)?;
+    let server_handle = server.spawn()?;
 
     // Set up the Ping client
     let pong_count = Arc::new(Mutex::new(0));

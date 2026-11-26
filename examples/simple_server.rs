@@ -36,9 +36,7 @@ async fn main() -> result::Result<(), Box<dyn Error>> {
     if Path::new(socket_path).exists() {
         fs::remove_file(socket_path)?;
     }
-    let server = Server::from_fn(SimpleService::default)
-        .unix(socket_path)
-        .await?;
+    let server = Server::from_fn(SimpleService::default).unix(socket_path)?;
     println!("Server listening on {}", socket_path);
     server.run().await?;
     Ok(())

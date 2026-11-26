@@ -53,9 +53,8 @@ async fn test_mrpc_compatibility_with_msgpack_rpc() -> Result<(), Box<dyn Error>
     let server: Server<PingPongService> = Server::from_fn(move || PingPongService {
         pong_counter: pong_counter_clone.clone(),
     })
-    .unix(&socket_path)
-    .await?;
-    let server_handle = server.spawn().await?;
+    .unix(&socket_path)?;
+    let server_handle = server.spawn()?;
 
     // Create a msgpack-rpc client
     let socket = UnixStream::connect(&socket_path).await?;

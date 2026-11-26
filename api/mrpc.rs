@@ -129,7 +129,7 @@ impl Client {
         T: Connection;
 
     /// Creates a new client from any bidirectional stream.
-    pub async fn from_stream<S, T>(stream: S, service: T) -> crate::Result<Self>
+    pub fn from_stream<S, T>(stream: S, service: T) -> crate::Result<Self>
     where
         S: 'static + AsyncRead + AsyncWrite + Send + Unpin,
         T: Connection;
@@ -442,13 +442,13 @@ where
     pub async fn run(self) -> crate::Result<()>;
 
     /// Starts the server and returns a handle for lifecycle control.
-    pub async fn spawn(self) -> crate::Result<ServerHandle>;
+    pub fn spawn(self) -> crate::Result<ServerHandle>;
 
     /// Configures the server to listen on a TCP address.
     pub async fn tcp(self, addr: &str) -> crate::Result<Self>;
 
     /// Configures the server to listen on a Unix domain socket.
-    pub async fn unix<P: AsRef<Path>>(self, path: P) -> crate::Result<Self>;
+    pub fn unix<P: AsRef<Path>>(self, path: P) -> crate::Result<Self>;
 
     /// Configures the server to accept connections from a custom listener.
     pub fn with_listener<L>(self, listener: L) -> crate::Result<Self>

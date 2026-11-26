@@ -214,7 +214,7 @@ where
     }
 
     /// Configures the server to listen on a Unix domain socket.
-    pub async fn unix<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
+    pub fn unix<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
         self.configure_listener(UnixListener::bind(path)?, None);
         Ok(self)
     }
@@ -229,7 +229,7 @@ where
     }
 
     /// Starts the server and returns a handle for lifecycle control.
-    pub async fn spawn(self) -> Result<ServerHandle> {
+    pub fn spawn(self) -> Result<ServerHandle> {
         let Self {
             connection_maker,
             listener,
@@ -251,7 +251,7 @@ where
 
     /// Starts the server and begins accepting connections.
     pub async fn run(self) -> Result<()> {
-        self.spawn().await?.join().await
+        self.spawn()?.join().await
     }
 
     /// Stores a listener, with its stream type erased, and any address
@@ -403,7 +403,7 @@ impl Client {
     }
 
     /// Creates a new client from any bidirectional stream.
-    pub async fn from_stream<S, T>(stream: S, service: T) -> Result<Self>
+    pub fn from_stream<S, T>(stream: S, service: T) -> Result<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
         T: Connection,
@@ -431,7 +431,7 @@ impl Client {
             .await
             .map_err(|source| RpcError::Connect { source })?;
         trace!("Unix connection established to: {}", path.display());
-        Self::from_stream(stream, service).await
+        Self::from_stream(stream, service)
     }
 
     /// Creates a new client connected to a TCP address.
@@ -443,7 +443,7 @@ impl Client {
             .await
             .map_err(|source| RpcError::Connect { source })?;
         trace!("TCP connection established to: {}", addr);
-        Self::from_stream(stream, service).await
+        Self::from_stream(stream, service)
     }
 
     /// Sends an RPC request to the server. Convenience method for
