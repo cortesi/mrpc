@@ -556,7 +556,7 @@ async fn handle_client_messages<S>(
 {
     while let Some(message) = client_receiver.recv().await {
         let mut conn = connection.lock().await;
-        let result = match message {
+        match message {
             ClientMessage::Request {
                 id,
                 method,
@@ -564,12 +564,10 @@ async fn handle_client_messages<S>(
                 response_sender,
             } => conn.send_request(id, method, params, response_sender).await,
             ClientMessage::Notification { method, params } => {
-                conn.send_notification(method, params).await
+                if let Err(e) = conn.send_notification(method, params).await {
+                    error!("Error sending notification: {}", e);
+                }
             }
-        };
-
-        if let Err(e) = result {
-            error!("Error handling client message: {}", e);
         }
     }
 }
@@ -896,17 +894,24 @@ where
 
     /// Sends an RPC request with the supplied `msgid` and registers the
     /// response channel. The id is minted by [`RpcSender`] before the
-    /// message reaches this layer.
+    /// message reaches this layer. A failed write resolves the request with
+    /// the write error.
     async fn send_request(
         &mut self,
         id: u32,
         method: String,
         params: Vec<Value>,
         response_sender: oneshot::Sender<Result<Value>>,
-    ) -> Result<()> {
+    ) {
         self.pending_requests.insert(id, response_sender);
         let request = Request { id, method, params };
-        self.write_message(&Message::Request(request)).await
+        if let Err(error) = self.write_message(&Message::Request(request)).await
+            && let Some(sender) = self.pending_requests.remove(&id)
+        {
+            // Receiver may be dropped if caller gave up waiting; ignore send
+            // errors.
+            drop(sender.send(Err(error)));
+        }
     }
 
     /// Sends an RPC notification (no response expected).
@@ -953,9 +958,34 @@ fn try_decode_message(buffer: &[u8]) -> Result<Option<(Message, usize)>> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::duplex;
+    use std::time::Duration;
+
+    use tokio::{
+        io::{duplex, join},
+        time::timeout,
+    };
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn request_write_failure_reaches_the_caller() {
+        // Reads stay pending while `_read_peer` is open, and writes fail
+        // because the peer of the write stream is gone.
+        let (read_stream, _read_peer) = duplex(64);
+        let (write_stream, write_peer) = duplex(64);
+        drop(write_peer);
+        let runtime = ConnectionRuntime::new(join(read_stream, write_stream), ());
+        let sender = runtime.sender();
+        let _runtime_task = tokio::spawn(runtime.run());
+
+        let result = timeout(Duration::from_secs(1), sender.send_request("answer", &[]))
+            .await
+            .expect("request resolves while the connection stays open");
+        assert!(
+            matches!(result, Err(RpcError::Disconnect { source: Some(_) })),
+            "unexpected result: {result:?}"
+        );
+    }
 
     #[tokio::test]
     async fn response_is_resolved_before_following_eof() {
