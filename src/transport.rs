@@ -355,9 +355,7 @@ where
             accepted = listener.accept() => {
                 let stream = accepted?;
                 let connection = connection_maker.make_connection();
-                connections.spawn(async move {
-                    serve_connection(stream, connection).await;
-                });
+                connections.spawn(serve_connection(ConnectionRuntime::new(stream, connection)));
             }
             Some(joined) = connections.join_next(), if !connections.is_empty() => {
                 if let Err(e) = joined
@@ -381,19 +379,19 @@ where
     Ok(())
 }
 
-/// Serves a single accepted connection until it disconnects.
-async fn serve_connection<S, T>(stream: S, connection: T)
+/// Runs a client or accepted server connection until it ends, and logs how
+/// it ended.
+async fn serve_connection<S, T>(runtime: ConnectionRuntime<S, T>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     T: Connection,
 {
-    let runtime = ConnectionRuntime::new(stream, connection);
     match runtime.run().await {
         Ok(()) => {
             trace!("Connection handler finished successfully");
         }
         Err(RpcError::Disconnect { .. }) => {
-            trace!("Client disconnected");
+            trace!("Peer disconnected");
         }
         Err(e) => {
             warn!("Connection error: {}", e);
@@ -427,18 +425,7 @@ impl Client {
         let runtime = ConnectionRuntime::new(stream, service);
         let shutdown_tx = runtime.shutdown_sender();
         let rpc_sender = runtime.sender();
-        let handler_task = tokio::spawn(async move {
-            if let Err(e) = runtime.run().await {
-                match e {
-                    RpcError::Disconnect { .. } => {
-                        tracing::trace!("Client disconnected");
-                    }
-                    e => {
-                        tracing::warn!("Handler error: {}", e);
-                    }
-                }
-            }
-        });
+        let handler_task = tokio::spawn(serve_connection(runtime));
 
         Ok(Self {
             sender: rpc_sender,
