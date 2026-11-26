@@ -125,7 +125,7 @@ struct UnixListener {
 
 impl UnixListener {
     /// Binds a Unix listener to the given path.
-    async fn bind<P: AsRef<Path>>(path: P) -> Result<Self> {
+    fn bind<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
         trace!("Binding Unix listener to path: {}", path.display());
         let listener = TokioUnixListener::bind(path)?;
@@ -215,7 +215,7 @@ where
 
     /// Configures the server to listen on a Unix domain socket.
     pub async fn unix<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
-        self.configure_listener(UnixListener::bind(path).await?, None);
+        self.configure_listener(UnixListener::bind(path)?, None);
         Ok(self)
     }
 
