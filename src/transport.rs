@@ -510,7 +510,7 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _send_result = self.shutdown_tx.send(true);
+        self.shutdown();
         if let Some(handle) = &self.handle {
             handle.abort();
         }
