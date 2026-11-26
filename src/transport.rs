@@ -220,12 +220,12 @@ where
     }
 
     /// Configures the server to accept connections from a custom listener.
-    pub fn with_listener<L>(mut self, listener: L) -> Result<Self>
+    pub fn with_listener<L>(mut self, listener: L) -> Self
     where
         L: Listener,
     {
         self.configure_listener(listener, None);
-        Ok(self)
+        self
     }
 
     /// Starts the server and returns a handle for lifecycle control.
@@ -270,7 +270,7 @@ where
 {
     /// Creates a new server from a listener using `T::default` for each
     /// connection.
-    pub fn from_listener<L>(listener: L) -> Result<Self>
+    pub fn from_listener<L>(listener: L) -> Self
     where
         L: Listener,
     {
@@ -403,7 +403,7 @@ impl Client {
     }
 
     /// Creates a new client from any bidirectional stream.
-    pub fn from_stream<S, T>(stream: S, service: T) -> Result<Self>
+    pub fn from_stream<S, T>(stream: S, service: T) -> Self
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
         T: Connection,
@@ -413,11 +413,11 @@ impl Client {
         let rpc_sender = runtime.sender();
         let handler_task = tokio::spawn(serve_connection(runtime));
 
-        Ok(Self {
+        Self {
             sender: rpc_sender,
             handle: Some(handler_task),
             shutdown_tx,
-        })
+        }
     }
 
     /// Creates a new client connected to a Unix domain socket.
@@ -431,7 +431,7 @@ impl Client {
             .await
             .map_err(|source| RpcError::Connect { source })?;
         trace!("Unix connection established to: {}", path.display());
-        Self::from_stream(stream, service)
+        Ok(Self::from_stream(stream, service))
     }
 
     /// Creates a new client connected to a TCP address.
@@ -443,7 +443,7 @@ impl Client {
             .await
             .map_err(|source| RpcError::Connect { source })?;
         trace!("TCP connection established to: {}", addr);
-        Self::from_stream(stream, service)
+        Ok(Self::from_stream(stream, service))
     }
 
     /// Sends an RPC request to the server. Convenience method for

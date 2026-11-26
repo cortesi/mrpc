@@ -129,7 +129,7 @@ impl Client {
         T: Connection;
 
     /// Creates a new client from any bidirectional stream.
-    pub fn from_stream<S, T>(stream: S, service: T) -> crate::Result<Self>
+    pub fn from_stream<S, T>(stream: S, service: T) -> Self
     where
         S: 'static + AsyncRead + AsyncWrite + Send + Unpin,
         T: Connection;
@@ -416,7 +416,7 @@ where
 {
     /// Creates a new server from a listener using `T::default` for each
     /// connection.
-    pub fn from_listener<L>(listener: L) -> crate::Result<Self>
+    pub fn from_listener<L>(listener: L) -> Self
     where
         L: Listener;
 }
@@ -452,7 +452,7 @@ where
     pub fn unix<P: AsRef<Path>>(self, path: P) -> crate::Result<Self>;
 
     /// Configures the server to accept connections from a custom listener.
-    pub fn with_listener<L>(self, listener: L) -> crate::Result<Self>
+    pub fn with_listener<L>(self, listener: L) -> Self
     where
         L: Listener;
 }

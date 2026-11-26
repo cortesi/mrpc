@@ -243,10 +243,10 @@ async fn test_duplex_transport() -> Result<()> {
     let (client_stream, server_stream) = duplex(1024);
     let server = Server::from_fn(|| TestServer).with_listener(OnceListener {
         stream: Mutex::new(Some(server_stream)),
-    })?;
+    });
     let server_handle = server.spawn()?;
 
-    let client = Client::from_stream(client_stream, ())?;
+    let client = Client::from_stream(client_stream, ());
     let result = client
         .send_request("add", &[Value::from(2), Value::from(4)])
         .await?;
@@ -266,7 +266,7 @@ async fn test_server_local_addr_reports_configuration_state() -> Result<()> {
     let (_client_stream, server_stream) = duplex(1024);
     let custom_listener = Server::from_fn(|| TestServer).with_listener(OnceListener {
         stream: Mutex::new(Some(server_stream)),
-    })?;
+    });
     assert!(custom_listener.local_addr().is_err());
 
     Ok(())
@@ -327,7 +327,7 @@ async fn test_dropped_server_handle_leaves_accept_loop_idle() -> Result<()> {
     let accepts = Arc::new(AtomicUsize::new(0));
     let server = Server::from_fn(|| TestServer).with_listener(CountingListener {
         accepts: Arc::clone(&accepts),
-    })?;
+    });
     drop(server.spawn()?);
 
     // On this current-thread runtime, each yield lets the accept loop run
