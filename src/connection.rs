@@ -386,46 +386,38 @@ fn is_unknown_variant(error: &RmpSerdeDecodeError) -> bool {
     matches!(error, RmpSerdeDecodeError::Syntax(message) if message.starts_with("unknown variant"))
 }
 
-/// Handles a single incoming message (request, response, or notification).
-async fn handle_incoming_message<S, T>(
+/// Serves one incoming request and writes its response.
+async fn serve_request<S, T>(
     connection: Arc<Mutex<RpcConnection<S>>>,
     service: Arc<T>,
     rpc_sender: RpcSender,
-    message: Message,
-) -> Result<()>
-where
+    request: Request,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     T: Connection,
 {
-    let service = service.as_ref();
-    match message {
-        Message::Request(request) => {
-            let response = response_from_request_result(
-                request.id,
-                service
-                    .handle_request(rpc_sender.clone(), &request.method, request.params)
-                    .await,
-            );
-            let mut conn = connection.lock().await;
-            conn.write_message(&Message::Response(response)).await?;
-        }
-        Message::Notification(notification) => {
-            service
-                .handle_notification(
-                    rpc_sender.clone(),
-                    &notification.method,
-                    notification.params,
-                )
-                .await?;
-        }
-        Message::Response(response) => {
-            let mut conn = connection.lock().await;
-            if let Err(e) = conn.handle_response(response) {
-                warn!("error handling response: {}", e);
-            }
-        }
+    let result = service
+        .handle_request(rpc_sender, &request.method, request.params)
+        .await;
+    let response = response_from_request_result(request.id, result);
+    let mut conn = connection.lock().await;
+    if let Err(e) = conn.write_message(&Message::Response(response)).await {
+        error!("Error writing response: {}", e);
     }
-    Ok(())
+}
+
+/// Delivers one incoming notification to the service.
+async fn serve_notification<T: Connection>(
+    service: Arc<T>,
+    rpc_sender: RpcSender,
+    notification: Notification,
+) {
+    if let Err(e) = service
+        .handle_notification(rpc_sender, &notification.method, notification.params)
+        .await
+    {
+        error!("Error handling notification: {}", e);
+    }
 }
 
 /// Processes outgoing client messages from the channel.
@@ -574,15 +566,20 @@ where
                                 warn!(%error, "error handling response");
                             }
                         }
-                        Some(Ok(message)) => {
-                            let connection = Arc::clone(&connection);
-                            let service = Arc::clone(&service);
-                            let rpc_sender = rpc_sender.clone();
-                            incoming_handlers.spawn(async move {
-                                if let Err(e) = handle_incoming_message(connection, service, rpc_sender, message).await {
-                                    error!("Error handling incoming message: {}", e);
-                                }
-                            });
+                        Some(Ok(Message::Request(request))) => {
+                            incoming_handlers.spawn(serve_request(
+                                Arc::clone(&connection),
+                                Arc::clone(&service),
+                                rpc_sender.clone(),
+                                request,
+                            ));
+                        }
+                        Some(Ok(Message::Notification(notification))) => {
+                            incoming_handlers.spawn(serve_notification(
+                                Arc::clone(&service),
+                                rpc_sender.clone(),
+                                notification,
+                            ));
                         }
                         Some(Err(e)) => return Err(e),
                         None => break,
