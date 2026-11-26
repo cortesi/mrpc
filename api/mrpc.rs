@@ -38,7 +38,6 @@ use std::{
 pub use rmpv::Value;
 use serde_core::{de::DeserializeOwned, ser::Serialize};
 use tokio::{
-    DuplexStream,
     io::{async_read::AsyncRead, async_write::AsyncWrite},
     sync::watch::Sender,
     task::JoinError,
@@ -587,9 +586,6 @@ where
 pub fn deserialize_value<T>(value: &Value) -> crate::Result<T>
 where
     T: DeserializeOwned;
-
-/// Create a pair of connected in-memory streams.
-pub fn duplex(buffer_size: usize) -> (DuplexStream, DuplexStream);
 
 /// Encodes one serde-tagged service request into a wire method and params.
 ///

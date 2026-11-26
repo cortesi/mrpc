@@ -14,8 +14,7 @@ use async_trait::async_trait;
 #[cfg(feature = "serde")]
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
-    io,
-    io::{AsyncRead, AsyncWrite, DuplexStream},
+    io::{AsyncRead, AsyncWrite},
     net::{
         TcpListener as TokioTcpListener, TcpStream, UnixListener as TokioUnixListener, UnixStream,
     },
@@ -31,11 +30,6 @@ use crate::{
     connection::{ConnectionMakerFn, ConnectionRuntime},
     error::*,
 };
-
-/// Create a pair of connected in-memory streams.
-pub fn duplex(buffer_size: usize) -> (DuplexStream, DuplexStream) {
-    io::duplex(buffer_size)
-}
 
 /// A listener that yields bidirectional streams.
 #[async_trait]

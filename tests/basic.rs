@@ -14,10 +14,10 @@ use std::{
 use async_trait::async_trait;
 use mrpc::{
     Client, Connection, Listener, Result, RpcError, RpcSender, Server, ServerHandle, ServiceError,
-    Value, duplex,
+    Value,
 };
 use tokio::{
-    io::DuplexStream,
+    io::{DuplexStream, duplex},
     sync::{Mutex, oneshot},
     task,
     time::{sleep, timeout},
