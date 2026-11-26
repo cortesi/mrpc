@@ -241,9 +241,9 @@ mod tests {
 
     use super::*;
 
-    // Test cases at the top level of the test module
-    lazy_static::lazy_static! {
-        static ref TEST_CASES: Vec<Message> = vec![
+    /// Messages of each kind that the round-trip tests encode and decode.
+    fn test_cases() -> Vec<Message> {
+        vec![
             Message::Request(Request {
                 id: 1,
                 method: "test_method".to_string(),
@@ -265,14 +265,17 @@ mod tests {
                 id: 4,
                 method: "complex_method".to_string(),
                 params: vec![
-                    Value::Array(vec![Value::String("nested".into()), Value::Integer(1.into())]),
+                    Value::Array(vec![
+                        Value::String("nested".into()),
+                        Value::Integer(1.into()),
+                    ]),
                     Value::Map(vec![
                         (Value::String("key".into()), Value::Boolean(true)),
                         (Value::String("value".into()), Value::F64(1.718)),
                     ]),
                 ],
             }),
-        ];
+        ]
     }
 
     #[test]
@@ -285,7 +288,7 @@ mod tests {
         }
 
         // Test idempotence for all cases
-        for message in TEST_CASES.iter() {
+        for message in &test_cases() {
             assert_idempotence(message);
         }
 
@@ -307,7 +310,7 @@ mod tests {
 
     #[test]
     fn test_message_round_trip_with_buffer() {
-        for original_message in TEST_CASES.iter() {
+        for original_message in &test_cases() {
             // Serialize the message to a buffer
             let mut write_buffer = Vec::new();
             original_message.encode(&mut write_buffer).unwrap();

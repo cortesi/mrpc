@@ -501,8 +501,6 @@ dependencies = [
  "async-trait",
  "bytes",
  "criterion",
- "futures",
- "lazy_static",
  "msgpack-rpc",
  "rmp-serde",
  "rmpv",

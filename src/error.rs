@@ -276,7 +276,7 @@ pub type Result<T> = result::Result<T, RpcError>;
 
 #[cfg(test)]
 mod tests {
-    use futures::future::pending;
+    use std::future::pending;
 
     use super::*;
 
