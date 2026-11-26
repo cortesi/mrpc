@@ -506,7 +506,8 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     T: Connection,
 {
-    /// Creates a runtime from a bidirectional stream and connection service.
+    /// Creates a runtime from a bidirectional stream and connection service,
+    /// and spawns its stream reader. Panics outside a tokio runtime.
     pub fn new(stream: S, service: T) -> Self {
         let (shutdown, signal) = shutdown::channel();
         let (connection, message_receiver) = RpcConnection::new(stream, signal);

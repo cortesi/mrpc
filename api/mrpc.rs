@@ -213,7 +213,8 @@ where
     S: 'static + AsyncRead + AsyncWrite + Send + Unpin,
     T: Connection,
 {
-    /// Creates a runtime from a bidirectional stream and connection service.
+    /// Creates a runtime from a bidirectional stream and connection service,
+    /// and spawns its stream reader. Panics outside a tokio runtime.
     pub fn new(stream: S, service: T) -> Self;
 
     /// Runs the connection handler until the stream closes or shutdown is
