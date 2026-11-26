@@ -469,11 +469,12 @@ fn response_error_value(error: RpcError) -> Value {
     }
 }
 
-/// Shared runtime state for a live connection handler.
+/// The message loop of one live connection, and the state that it owns.
 ///
-/// This bundles the handler task inputs so transport code can start a client
-/// or accepted server connection without depending on lower-level connection
-/// plumbing types.
+/// [`Client`](crate::Client) and [`Server`](crate::Server) run one runtime for
+/// each connection. Take a [`sender`](Self::sender) or a
+/// [`shutdown_sender`](Self::shutdown_sender) before [`run`](Self::run)
+/// consumes the runtime.
 pub struct ConnectionRuntime<S, T: Connection>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -487,7 +488,7 @@ where
     rpc_sender: RpcSender,
     /// Messages decoded from the stream by the background reader.
     message_receiver: mpsc::Receiver<Result<Message>>,
-    /// Client-side messages queued for the handler to send on the wire.
+    /// Requests and notifications that senders queue for the wire.
     client_receiver: mpsc::Receiver<ClientMessage>,
     /// Shutdown handle for the background reader loop.
     shutdown_tx: watch::Sender<bool>,
@@ -557,8 +558,8 @@ where
                 message_result = message_receiver.recv() => {
                     match message_result {
                         Some(Ok(Message::Response(response))) => {
-                            let mut connection = connection.lock().await;
-                            if let Err(error) = connection.handle_response(response) {
+                            let mut conn = connection.lock().await;
+                            if let Err(error) = conn.handle_response(response) {
                                 warn!(%error, "error handling response");
                             }
                         }

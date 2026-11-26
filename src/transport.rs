@@ -167,7 +167,7 @@ pub struct Server<T>
 where
     T: Connection,
 {
-    /// Factory for creating connection handlers.
+    /// Creates the service of each accepted connection.
     connection_maker: Box<dyn ConnectionMaker<T>>,
     /// The configured listener.
     listener: Option<ConfiguredListener>,

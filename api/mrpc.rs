@@ -161,11 +161,12 @@ impl Client {
 
 impl Drop for Client {}
 
-/// Shared runtime state for a live connection handler.
+/// The message loop of one live connection, and the state that it owns.
 ///
-/// This bundles the handler task inputs so transport code can start a client
-/// or accepted server connection without depending on lower-level connection
-/// plumbing types.
+/// [`Client`](crate::Client) and [`Server`](crate::Server) run one runtime for
+/// each connection. Take a [`sender`](Self::sender) or a
+/// [`shutdown_sender`](Self::shutdown_sender) before [`run`](Self::run)
+/// consumes the runtime.
 pub struct ConnectionRuntime<S, T: Connection>
 where
     S: 'static + AsyncRead + AsyncWrite + Send + Unpin, {/* private fields */}
