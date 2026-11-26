@@ -583,10 +583,10 @@ pub fn deserialize_params<Req>(params: Vec<Value>) -> crate::Result<Req>
 where
     Req: DeserializeOwned;
 
-/// Deserializes a typed response from a MessagePack value.
-pub fn deserialize_response<Resp>(value: &Value) -> crate::Result<Resp>
+/// Deserializes a typed value from a MessagePack value.
+pub fn deserialize_value<T>(value: &Value) -> crate::Result<T>
 where
-    Resp: DeserializeOwned;
+    T: DeserializeOwned;
 
 /// Create a pair of connected in-memory streams.
 pub fn duplex(buffer_size: usize) -> (DuplexStream, DuplexStream);

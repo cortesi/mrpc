@@ -130,7 +130,7 @@ impl RpcSender {
     {
         let params = serialize_params(req)?;
         let value = self.send_request(method, &params).await?;
-        deserialize_response(&value)
+        deserialize_value(&value)
     }
 
     /// Sends a typed notification.
@@ -248,10 +248,10 @@ fn into_params(payload: Value) -> Vec<Value> {
 }
 
 #[cfg(feature = "serde")]
-/// Deserializes a typed response from a MessagePack value.
-pub fn deserialize_response<Resp>(value: &Value) -> Result<Resp>
+/// Deserializes a typed value from a MessagePack value.
+pub fn deserialize_value<T>(value: &Value) -> Result<T>
 where
-    Resp: DeserializeOwned,
+    T: DeserializeOwned,
 {
     let mut buf = Vec::new();
     write_value(&mut buf, value)?;
@@ -269,7 +269,7 @@ where
     Req: DeserializeOwned,
 {
     let value = Value::Array(params);
-    deserialize_response(&value)
+    deserialize_value(&value)
 }
 
 #[cfg(feature = "serde")]
@@ -289,7 +289,7 @@ where
     if values.next().is_some() {
         return Err(RpcError::Protocol(ProtocolError::ExpectedSingleParameter));
     }
-    deserialize_response(&value)
+    deserialize_value(&value)
 }
 
 #[cfg(feature = "serde")]
@@ -324,7 +324,7 @@ where
         1 => Value::Map(vec![(tag, params.remove(0))]),
         _ => Value::Map(vec![(tag, Value::Array(params))]),
     };
-    match deserialize_response(&tagged) {
+    match deserialize_value(&tagged) {
         Err(RpcError::ResponseDeserialization(error)) if is_unknown_variant(&error) => {
             Err(RpcError::Service(ServiceError::method_not_found(method)))
         }
