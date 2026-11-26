@@ -1,12 +1,14 @@
 //! Benchmarks for RPC operations.
 
-use std::{future::Future, hint::black_box, path::PathBuf};
+use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use mrpc::{Client, Connection, Result, RpcError, RpcSender, Server, ServiceError};
+use mrpc::{
+    Client, Connection, ConnectionRuntime, Result, RpcError, RpcSender, Server, ServiceError,
+};
 use rmpv::Value;
 use tempfile::tempdir;
-use tokio::runtime::Runtime;
+use tokio::{io::duplex, runtime::Runtime};
 
 /// A simple service for benchmarking RPC operations.
 #[derive(Clone, Default)]
@@ -32,62 +34,62 @@ impl Connection for BenchService {
     }
 }
 
-/// Creates a temporary Unix socket path for benchmarking.
-fn create_unix_socket_path() -> (PathBuf, tempfile::TempDir) {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("benchmark.sock");
-    (path, dir)
-}
-
-/// Runs an async future in a new tokio runtime.
-fn run_in_tokio<F: Future>(f: F) -> F::Output {
-    let rt = Runtime::new().unwrap();
-    rt.block_on(f)
-}
-
-/// Benchmarks one request to `method`, made against a fresh Unix socket
-/// server.
-fn bench_request(c: &mut Criterion, method: &str, params: &[Value]) {
-    c.bench_function(method, |b| {
+/// Benchmarks requests from `client` to `method`, one request per iteration.
+fn bench_requests(
+    c: &mut Criterion,
+    name: &str,
+    runtime: &Runtime,
+    client: &Client,
+    method: &str,
+    params: &[Value],
+) {
+    c.bench_function(name, |b| {
         b.iter(|| {
-            run_in_tokio(async {
-                let (socket_path, _temp_dir) = create_unix_socket_path();
-
-                let server = Server::from_fn(BenchService::default)
-                    .unix(&socket_path)
-                    .unwrap();
-
-                let server_handle = tokio::spawn(async move {
-                    server.run().await.unwrap();
-                });
-
-                let client = Client::connect_unix(&socket_path, BenchService)
-                    .await
-                    .unwrap();
-
-                let result = client.send_request(method, params).await.unwrap();
-
-                server_handle.abort();
-
-                black_box(result)
-            })
-        })
+            black_box(
+                runtime
+                    .block_on(client.send_request(method, params))
+                    .unwrap(),
+            )
+        });
     });
 }
 
-/// Benchmarks the echo RPC method.
-fn bench_echo(c: &mut Criterion) {
-    bench_request(c, "echo", &[Value::String("hello".into())]);
+/// Benchmarks requests over a Unix socket, with one server and one client.
+fn bench_unix_socket(c: &mut Criterion) {
+    let runtime = Runtime::new().unwrap();
+    let temp_dir = tempdir().unwrap();
+    let socket_path = temp_dir.path().join("benchmark.sock");
+    let (server, client) = runtime.block_on(async {
+        let server = Server::from_fn(BenchService::default)
+            .unix(&socket_path)
+            .unwrap()
+            .spawn()
+            .unwrap();
+        let client = Client::connect_unix(&socket_path, ()).await.unwrap();
+        (server, client)
+    });
+
+    let hello = [Value::String("hello".into())];
+    bench_requests(c, "echo", &runtime, &client, "echo", &hello);
+    let numbers = [Value::Integer(40.into()), Value::Integer(2.into())];
+    bench_requests(c, "add", &runtime, &client, "add", &numbers);
+
+    server.shutdown();
 }
 
-/// Benchmarks the add RPC method.
-fn bench_add(c: &mut Criterion) {
-    bench_request(
-        c,
-        "add",
-        &[Value::Integer(40.into()), Value::Integer(2.into())],
-    );
+/// Benchmarks requests over an in-memory stream, which leaves out socket
+/// costs and measures the codec and the connection runtime.
+fn bench_in_memory(c: &mut Criterion) {
+    let runtime = Runtime::new().unwrap();
+    let client = runtime.block_on(async {
+        let (client_stream, server_stream) = duplex(64 * 1024);
+        tokio::spawn(ConnectionRuntime::new(server_stream, BenchService).run());
+        Client::from_stream(client_stream, ())
+    });
+
+    let hello = [Value::String("hello".into())];
+    bench_requests(c, "echo_in_memory", &runtime, &client, "echo", &hello);
 }
 
-criterion_group!(benches, bench_echo, bench_add);
+criterion_group!(benches, bench_unix_socket, bench_in_memory);
 criterion_main!(benches);
