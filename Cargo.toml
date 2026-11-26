@@ -77,6 +77,9 @@ requires-nanocode = ">=0.1, <0.2"
 features = "all"
 cargo-release = "mrpc"
 
+[workspace.metadata.nanocode.api]
+features = "all"
+
 [profile.dev]
 debug = "line-tables-only"
 

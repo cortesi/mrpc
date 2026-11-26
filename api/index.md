@@ -2,7 +2,7 @@
 
 # API catalogue
 
-Capture features: default. Each crate follows its workspace dependencies. Dependents outside
+Capture features: all. Each crate follows its workspace dependencies. Dependents outside
 this workspace are not listed.
 
 ## mrpc
@@ -13,5 +13,5 @@ MessagePack-RPC implementation in Rust.
 - Declared features: default, serde
 - Workspace dependencies: none
 - Workspace dependents: none
-- Items: 61
-- Exposes: rmpv, tokio
+- Items: 78
+- Exposes: rmp-serde, rmpv, serde_core, tokio

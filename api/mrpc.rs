@@ -36,6 +36,7 @@ use std::{
 };
 
 pub use rmpv::Value;
+use serde_core::{de::DeserializeOwned, ser::Serialize};
 use tokio::{
     DuplexStream,
     io::{async_read::AsyncRead, async_write::AsyncWrite},
@@ -109,11 +110,37 @@ pub trait Listener: 'static + Send + Sync {
     async fn accept(&self) -> crate::Result<<Self as Listener>::Stream>;
 }
 
+/// One typed request with a fixed wire method and response type.
+///
+/// Implement this for each request type of a typed service, then send the
+/// request with `call_service` on a client or an [`RpcSender`]. Pair it with
+/// a serde-tagged request enum and [`decode_request`] on the server side, so
+/// the method-to-type mapping lives once.
+// Not dyn-compatible.
+pub trait ServiceCall: Serialize {
+    /// Response payload type.
+    type Response: DeserializeOwned;
+    /// Wire method name.
+    const METHOD: &'static str;
+}
+
 /// RPC client for connecting to a server over TCP or Unix domain sockets.
 #[derive(Debug)]
 pub struct Client {/* private fields */}
 
 impl Client {
+    /// Sends a typed request and deserializes the response.
+    pub async fn call<Req, Resp>(&self, method: &str, req: &Req) -> crate::Result<Resp>
+    where
+        Req: Serialize,
+        Resp: DeserializeOwned;
+
+    /// Sends a typed request under its declared method.
+    pub async fn call_service<C: ServiceCall>(
+        &self,
+        req: &C,
+    ) -> crate::Result<<C as ServiceCall>::Response>;
+
     /// Shuts down the client and waits for the handler task to complete.
     pub async fn close(self) -> crate::Result<()>;
 
@@ -136,6 +163,11 @@ impl Client {
 
     /// Waits for the client handler task to complete.
     pub async fn join(self) -> crate::Result<()>;
+
+    /// Sends a typed notification.
+    pub async fn notify<Req>(&self, method: &str, req: &Req) -> crate::Result<()>
+    where
+        Req: Serialize;
 
     /// Sends an RPC notification to the server. Convenience method for
     /// `RpcSender::send_notification`.
@@ -348,6 +380,12 @@ pub enum RpcError {
     /// Error occurred during MessagePack deserialization.
     #[error("Deserialization error: {0}")]
     Deserialization(rmpv::decode::Error),
+    /// Failed to serialize request parameters.
+    #[error("Request serialization error: {0}")]
+    RequestSerialization(rmp_serde::encode::Error),
+    /// Failed to deserialize a response body.
+    #[error("Response deserialization error: {0}")]
+    ResponseDeserialization(rmp_serde::decode::Error),
     /// Error related to the MessagePack-RPC protocol.
     #[error(transparent)]
     Protocol(ProtocolError),
@@ -365,6 +403,10 @@ pub enum RpcError {
 
 impl From<ProtocolError> for RpcError {}
 
+impl From<rmp_serde::decode::Error> for RpcError {}
+
+impl From<rmp_serde::encode::Error> for RpcError {}
+
 impl From<rmpv::decode::Error> for RpcError {}
 
 impl From<rmpv::encode::Error> for RpcError {}
@@ -376,6 +418,23 @@ impl From<std::io::Error> for RpcError {}
 pub struct RpcSender {/* private fields */}
 
 impl RpcSender {
+    /// Sends a typed request and deserializes the response.
+    pub async fn call<Req, Resp>(&self, method: &str, req: &Req) -> crate::Result<Resp>
+    where
+        Req: Serialize,
+        Resp: DeserializeOwned;
+
+    /// Sends a typed request under its declared method.
+    pub async fn call_service<C: ServiceCall>(
+        &self,
+        req: &C,
+    ) -> crate::Result<<C as ServiceCall>::Response>;
+
+    /// Sends a typed notification.
+    pub async fn notify<Req>(&self, method: &str, req: &Req) -> crate::Result<()>
+    where
+        Req: Serialize;
+
     /// Sends an RPC notification without waiting for a response.
     pub async fn send_notification(&self, method: &str, params: &[Value]) -> crate::Result<()>;
 
@@ -495,5 +554,69 @@ impl TryFrom<Value> for ServiceError {
     type Error = Value;
 }
 
+/// Decodes one wire request into a serde-tagged service enum.
+///
+/// The method name selects the enum variant and the request parameters
+/// become the variant payload: no parameter decodes a unit variant, one
+/// parameter decodes a newtype or struct variant, and several parameters
+/// decode a tuple variant. An unknown method maps to a `MethodNotFound`
+/// service error.
+pub fn decode_request<E>(method: &str, params: Vec<Value>) -> crate::Result<E>
+where
+    E: DeserializeOwned;
+
+/// Deserializes a typed request from a single MessagePack-RPC parameter.
+///
+/// This is intended for servers implementing [`Connection::handle_request`] or
+/// [`Connection::handle_notification`], where incoming parameters are provided
+/// as a `Vec<Value>`.
+pub fn deserialize_param<Req>(params: Vec<Value>) -> crate::Result<Req>
+where
+    Req: DeserializeOwned;
+
+/// Deserializes a typed request from a MessagePack-RPC params list.
+///
+/// This is intended for servers implementing [`Connection::handle_request`] or
+/// [`Connection::handle_notification`], where incoming parameters are provided
+/// as a `Vec<Value>`.
+pub fn deserialize_params<Req>(params: Vec<Value>) -> crate::Result<Req>
+where
+    Req: DeserializeOwned;
+
+/// Deserializes a typed response from a MessagePack value.
+pub fn deserialize_response<Resp>(value: &Value) -> crate::Result<Resp>
+where
+    Resp: DeserializeOwned;
+
 /// Create a pair of connected in-memory streams.
 pub fn duplex(buffer_size: usize) -> (DuplexStream, DuplexStream);
+
+/// Encodes one serde-tagged service request into a wire method and params.
+///
+/// This is the inverse of [`decode_request`]: the variant name becomes the
+/// method, a unit variant carries no parameter, an array payload becomes the
+/// params array, and any other payload becomes one parameter.
+pub fn encode_request<E>(request: &E) -> crate::Result<(String, Vec<Value>)>
+where
+    E: Serialize;
+
+/// Encodes one serde-tagged service response into its untagged payload.
+///
+/// The client decodes the payload against the response type it expects, so
+/// only the variant payload crosses the wire. A unit variant encodes as nil.
+pub fn encode_response<E>(response: &E) -> crate::Result<Value>
+where
+    E: Serialize;
+
+/// Serializes a typed request into a MessagePack-RPC params array.
+///
+/// If the encoded value is an array, its elements become the params array.
+/// Otherwise, the encoded value is sent as a single parameter.
+pub fn serialize_params<Req>(req: &Req) -> crate::Result<Vec<Value>>
+where
+    Req: Serialize;
+
+/// Serializes a typed value into a MessagePack value.
+pub fn serialize_value<T>(value: &T) -> crate::Result<Value>
+where
+    T: Serialize;
