@@ -13,5 +13,5 @@ MessagePack-RPC implementation in Rust.
 - Declared features: default, serde
 - Workspace dependencies: none
 - Workspace dependents: none
-- Items: 79
+- Items: 80
 - Exposes: rmp-serde, rmpv, serde_core, tokio

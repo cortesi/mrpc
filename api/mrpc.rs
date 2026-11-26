@@ -270,9 +270,6 @@ pub struct Notification {
 /// framing.
 #[derive(Debug, Display, std::error::Error)]
 pub enum ProtocolError {
-    /// A service value did not encode as a single-tag serde enum.
-    #[error("expected a serde-tagged service enum")]
-    InvalidServiceEnum,
     /// Received a value that was not a top-level MessagePack-RPC message array.
     #[error("Invalid message format")]
     InvalidMessageFormat,
@@ -299,25 +296,6 @@ pub enum ProtocolError {
     /// A full MessagePack value exceeded the configured nesting limit.
     #[error("Depth limit exceeded")]
     DepthLimitExceeded,
-    /// A caller requested a bound socket address before any listener was
-    /// configured.
-    #[error("No listener configured")]
-    ListenerNotConfigured,
-    /// A configured listener does not expose a bound `SocketAddr`.
-    #[error("Listener has no SocketAddr")]
-    MissingSocketAddr,
-    /// A MessagePack-RPC single-parameter helper received the wrong arity.
-    #[error("Expected exactly one parameter")]
-    ExpectedSingleParameter,
-    /// A background task failed before completing normally.
-    #[error("Task '{task}' failed: {source}")]
-    TaskFailed {
-        /// The task that failed.
-        task: &'static str,
-        /// The underlying join failure.
-        #[source]
-        source: JoinError,
-    },
     /// Received a response for a request id that has no pending waiter.
     #[error("Unexpected response id: {id}")]
     UnexpectedResponse {
@@ -397,6 +375,18 @@ pub enum RpcError {
     /// Error related to the MessagePack-RPC protocol.
     #[error(transparent)]
     Protocol(ProtocolError),
+    /// The API was used in a way that cannot work.
+    #[error(transparent)]
+    Usage(UsageError),
+    /// A background task failed before completing normally.
+    #[error("Task '{task}' failed: {source}")]
+    TaskFailed {
+        /// The task that failed.
+        task: &'static str,
+        /// The underlying join failure.
+        #[source]
+        source: JoinError,
+    },
     /// Error returned by the RPC service implementation.
     #[error("Service error: {0}")]
     Service(ServiceError),
@@ -410,6 +400,8 @@ pub enum RpcError {
 }
 
 impl From<ProtocolError> for RpcError {}
+
+impl From<UsageError> for RpcError {}
 
 impl From<rmp_serde::decode::Error> for RpcError {}
 
@@ -581,6 +573,22 @@ pub struct ShutdownHandle {/* private fields */}
 impl ShutdownHandle {
     /// Requests shutdown. A second request does nothing.
     pub fn shutdown(&self);
+}
+
+/// Errors from a use of the API that cannot work, such as starting a server
+/// with no listener.
+#[derive(Debug, Display, std::error::Error)]
+pub enum UsageError {
+    /// A server was started, or asked for its address, before a listener was
+    /// configured.
+    #[error("No listener configured")]
+    ListenerNotConfigured,
+    /// A listener without a bound `SocketAddr` was asked for one.
+    #[error("Listener has no SocketAddr")]
+    MissingSocketAddr,
+    /// A service value did not encode as a single-tag serde enum.
+    #[error("expected a serde-tagged service enum")]
+    InvalidServiceEnum,
 }
 
 /// Decodes one wire request into a serde-tagged service enum.

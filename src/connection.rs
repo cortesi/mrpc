@@ -32,6 +32,8 @@ use tokio::{
 };
 use tracing::{error, trace, warn};
 
+#[cfg(feature = "serde")]
+use crate::error::UsageError;
 use crate::{
     error::{ProtocolError, Result, RpcError, ServiceError},
     message::*,
@@ -286,13 +288,11 @@ pub fn deserialize_param<Req>(params: Vec<Value>) -> Result<Req>
 where
     Req: DeserializeOwned,
 {
-    let mut values = params.into_iter();
-    let value = values
-        .next()
-        .ok_or_else(|| RpcError::Protocol(ProtocolError::ExpectedSingleParameter))?;
-    if values.next().is_some() {
-        return Err(RpcError::Protocol(ProtocolError::ExpectedSingleParameter));
-    }
+    let Ok([value]) = <[Value; 1]>::try_from(params) else {
+        return Err(RpcError::ValueDeserialization(
+            RmpSerdeDecodeError::LengthMismatch(1),
+        ));
+    };
     deserialize_value(&value)
 }
 
@@ -350,20 +350,20 @@ where
         Value::String(method) => {
             let method = method
                 .into_str()
-                .ok_or_else(|| RpcError::Protocol(ProtocolError::InvalidServiceEnum))?;
+                .ok_or_else(|| RpcError::Usage(UsageError::InvalidServiceEnum))?;
             Ok((method, Vec::new()))
         }
         Value::Map(mut entries) if entries.len() == 1 => {
             let (tag, payload) = entries.remove(0);
             let Value::String(method) = tag else {
-                return Err(RpcError::Protocol(ProtocolError::InvalidServiceEnum));
+                return Err(RpcError::Usage(UsageError::InvalidServiceEnum));
             };
             let method = method
                 .into_str()
-                .ok_or_else(|| RpcError::Protocol(ProtocolError::InvalidServiceEnum))?;
+                .ok_or_else(|| RpcError::Usage(UsageError::InvalidServiceEnum))?;
             Ok((method, into_params(payload)))
         }
-        _ => Err(RpcError::Protocol(ProtocolError::InvalidServiceEnum)),
+        _ => Err(RpcError::Usage(UsageError::InvalidServiceEnum)),
     }
 }
 
@@ -379,7 +379,7 @@ where
     match serialize_value(response)? {
         Value::String(_) => Ok(Value::Nil),
         Value::Map(mut entries) if entries.len() == 1 => Ok(entries.remove(0).1),
-        _ => Err(RpcError::Protocol(ProtocolError::InvalidServiceEnum)),
+        _ => Err(RpcError::Usage(UsageError::InvalidServiceEnum)),
     }
 }
 
@@ -596,7 +596,10 @@ where
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => return Err(e),
                         Err(source) => {
-                            return Err(RpcError::task_failed("connected callback", source));
+                            return Err(RpcError::TaskFailed {
+                                task: "connected callback",
+                                source,
+                            });
                         }
                     }
                 }
@@ -1047,15 +1050,13 @@ mod tests {
     fn test_response_from_request_result_wraps_internal_errors() {
         let response = response_from_request_result(
             11,
-            Err(RpcError::Protocol(ProtocolError::ExpectedSingleParameter)),
+            Err(RpcError::Protocol(ProtocolError::DepthLimitExceeded)),
         );
 
         assert_eq!(response.id, 11);
         assert_eq!(
             response.result,
-            Err(Value::String(
-                "Internal error: Expected exactly one parameter".into(),
-            )),
+            Err(Value::String("Internal error: Depth limit exceeded".into(),)),
         );
     }
 }

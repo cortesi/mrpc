@@ -6,8 +6,9 @@
 use async_trait::async_trait;
 use mrpc::{
     Client, Connection, Result, RpcError, RpcSender, Server, ServiceCall, Value, decode_request,
-    encode_request, encode_response, serialize_value,
+    deserialize_param, encode_request, encode_response, serialize_value,
 };
+use rmp_serde::decode;
 use serde::{Deserialize, Serialize};
 
 /// The service's request table. Variant names are the wire methods.
@@ -100,6 +101,20 @@ fn decode_keeps_a_payload_mismatch_as_a_deserialization_error() {
         matches!(error, RpcError::ValueDeserialization(_)),
         "payload mismatches must not report a missing method: {error}"
     );
+}
+
+#[test]
+fn deserialize_param_rejects_a_wrong_param_count_as_a_decode_error() {
+    for params in [Vec::new(), vec![Value::from(1), Value::from(2)]] {
+        let error = deserialize_param::<i64>(params).expect_err("wrong count fails");
+        assert!(
+            matches!(
+                error,
+                RpcError::ValueDeserialization(decode::Error::LengthMismatch(1))
+            ),
+            "unexpected error: {error}"
+        );
+    }
 }
 
 #[tokio::test]

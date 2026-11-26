@@ -79,7 +79,7 @@ impl ConfiguredListener {
     /// Returns the bound TCP address when this listener has one.
     fn local_addr(&self) -> Result<SocketAddr> {
         self.local_addr
-            .ok_or_else(|| RpcError::Protocol(ProtocolError::MissingSocketAddr))
+            .ok_or_else(|| RpcError::Usage(UsageError::MissingSocketAddr))
     }
 }
 
@@ -195,7 +195,7 @@ where
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.listener
             .as_ref()
-            .ok_or_else(|| RpcError::Protocol(ProtocolError::ListenerNotConfigured))?
+            .ok_or_else(|| RpcError::Usage(UsageError::ListenerNotConfigured))?
             .local_addr()
     }
 
@@ -235,7 +235,7 @@ where
         let ConfiguredListener {
             listener,
             local_addr,
-        } = listener.ok_or_else(|| RpcError::Protocol(ProtocolError::ListenerNotConfigured))?;
+        } = listener.ok_or_else(|| RpcError::Usage(UsageError::ListenerNotConfigured))?;
         let (shutdown, signal) = shutdown::channel();
         let task = tokio::spawn(run_listener(listener, connection_maker, signal));
 
@@ -298,9 +298,10 @@ impl ServerHandle {
 
     /// Waits for the server to stop and returns any error.
     pub async fn join(self) -> Result<()> {
-        self.task
-            .await
-            .map_err(|source| RpcError::task_failed("server accept loop", source))?
+        self.task.await.map_err(|source| RpcError::TaskFailed {
+            task: "server accept loop",
+            source,
+        })?
     }
 
     /// Returns the bound TCP address of the server.
@@ -309,7 +310,7 @@ impl ServerHandle {
     /// `SocketAddr`.
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.local_addr
-            .ok_or_else(|| RpcError::Protocol(ProtocolError::MissingSocketAddr))
+            .ok_or_else(|| RpcError::Usage(UsageError::MissingSocketAddr))
     }
 }
 
@@ -488,9 +489,10 @@ impl Client {
             .handle
             .take()
             .expect("only join takes the handler task, and join consumes the client");
-        handle
-            .await
-            .map_err(|source| RpcError::task_failed("client handler", source))?;
+        handle.await.map_err(|source| RpcError::TaskFailed {
+            task: "client handler",
+            source,
+        })?;
         Ok(())
     }
 

@@ -14,10 +14,6 @@ use tokio::task::JoinError;
 /// framing.
 #[derive(Debug, Error)]
 pub enum ProtocolError {
-    /// A service value did not encode as a single-tag serde enum.
-    #[error("expected a serde-tagged service enum")]
-    InvalidServiceEnum,
-
     /// Received a value that was not a top-level MessagePack-RPC message array.
     #[error("Invalid message format")]
     InvalidMessageFormat,
@@ -50,35 +46,30 @@ pub enum ProtocolError {
     #[error("Depth limit exceeded")]
     DepthLimitExceeded,
 
-    /// A caller requested a bound socket address before any listener was
-    /// configured.
-    #[error("No listener configured")]
-    ListenerNotConfigured,
-
-    /// A configured listener does not expose a bound `SocketAddr`.
-    #[error("Listener has no SocketAddr")]
-    MissingSocketAddr,
-
-    /// A MessagePack-RPC single-parameter helper received the wrong arity.
-    #[error("Expected exactly one parameter")]
-    ExpectedSingleParameter,
-
-    /// A background task failed before completing normally.
-    #[error("Task '{task}' failed: {source}")]
-    TaskFailed {
-        /// The task that failed.
-        task: &'static str,
-        /// The underlying join failure.
-        #[source]
-        source: JoinError,
-    },
-
     /// Received a response for a request id that has no pending waiter.
     #[error("Unexpected response id: {id}")]
     UnexpectedResponse {
         /// The request id.
         id: u32,
     },
+}
+
+/// Errors from a use of the API that cannot work, such as starting a server
+/// with no listener.
+#[derive(Debug, Error)]
+pub enum UsageError {
+    /// A server was started, or asked for its address, before a listener was
+    /// configured.
+    #[error("No listener configured")]
+    ListenerNotConfigured,
+
+    /// A listener without a bound `SocketAddr` was asked for one.
+    #[error("Listener has no SocketAddr")]
+    MissingSocketAddr,
+
+    /// A service value did not encode as a single-tag serde enum.
+    #[error("expected a serde-tagged service enum")]
+    InvalidServiceEnum,
 }
 
 /// Errors that can occur during RPC operations.
@@ -119,6 +110,20 @@ pub enum RpcError {
     /// Error related to the MessagePack-RPC protocol.
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
+
+    /// The API was used in a way that cannot work.
+    #[error(transparent)]
+    Usage(#[from] UsageError),
+
+    /// A background task failed before completing normally.
+    #[error("Task '{task}' failed: {source}")]
+    TaskFailed {
+        /// The task that failed.
+        task: &'static str,
+        /// The underlying join failure.
+        #[source]
+        source: JoinError,
+    },
 
     /// Error returned by the RPC service implementation.
     #[error("Service error: {0}")]
@@ -205,11 +210,6 @@ impl TryFrom<Value> for ServiceError {
 }
 
 impl RpcError {
-    /// Wraps a failed task join as a protocol error with task context.
-    pub(crate) fn task_failed(task: &'static str, source: JoinError) -> Self {
-        Self::Protocol(ProtocolError::TaskFailed { task, source })
-    }
-
     /// Builds a service-facing RPC error from a remote error payload.
     ///
     /// Properly encoded service errors preserve their original name and value.
@@ -255,8 +255,6 @@ pub type Result<T> = result::Result<T, RpcError>;
 
 #[cfg(test)]
 mod tests {
-    use std::future::pending;
-
     use super::*;
 
     #[test]
@@ -283,25 +281,6 @@ mod tests {
 
         let without_source = RpcError::Disconnect { source: None };
         assert_eq!(without_source.to_string(), "Connection disconnected");
-    }
-
-    #[tokio::test]
-    async fn test_task_failed_wraps_join_error() {
-        let handle = tokio::spawn(async {
-            pending::<()>().await;
-        });
-        handle.abort();
-        let join_error = handle.await.unwrap_err();
-
-        let error = RpcError::task_failed("demo task", join_error);
-
-        match error {
-            RpcError::Protocol(ProtocolError::TaskFailed { task, source }) => {
-                assert_eq!(task, "demo task");
-                assert!(source.is_cancelled());
-            }
-            other => panic!("expected task failure, got {other:?}"),
-        }
     }
 
     #[test]
