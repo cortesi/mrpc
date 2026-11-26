@@ -386,125 +386,6 @@ fn is_unknown_variant(error: &RmpSerdeDecodeError) -> bool {
     matches!(error, RmpSerdeDecodeError::Syntax(message) if message.starts_with("unknown variant"))
 }
 
-/// Handles an RPC connection, processing incoming and outgoing messages.
-struct ConnectionHandler<S, T: Connection>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    /// The underlying RPC connection.
-    connection: Arc<Mutex<RpcConnection<S>>>,
-    /// The service implementation.
-    service: Arc<T>,
-    /// Sender for outgoing RPC messages.
-    rpc_sender: RpcSender,
-}
-
-impl<S, T: Connection> ConnectionHandler<S, T>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    /// Creates a new connection handler. The supplied [`RpcSender`] is
-    /// passed to the service's `connected` callback; callers that also
-    /// hand out their own sender (for example, [`Client`]) must pass a
-    /// clone so both share one `msgid` counter.
-    fn new(connection: RpcConnection<S>, service: T, rpc_sender: RpcSender) -> Self {
-        Self {
-            connection: Arc::new(Mutex::new(connection)),
-            service: Arc::new(service),
-            rpc_sender,
-        }
-    }
-
-    /// Runs the connection handler, processing messages until the connection
-    /// closes.
-    async fn run(
-        &self,
-        mut receiver: mpsc::Receiver<Result<Message>>,
-        client_receiver: mpsc::Receiver<ClientMessage>,
-    ) -> Result<()> {
-        let rpc_sender_clone = self.rpc_sender.clone();
-
-        // Run the connected handler concurrently so it can send messages
-        // immediately.
-        let service = Arc::clone(&self.service);
-        let mut connected_task = AbortOnDrop::new(tokio::spawn(async move {
-            service.connected(rpc_sender_clone).await
-        }));
-
-        let mut connected_done = false;
-
-        // Clone Arc<Mutex<RpcConnection>> for the client message handling task
-        let connection_clone = self.connection.clone();
-
-        // Spawn a task to handle client messages
-        let client_handler = AbortOnDrop::new(tokio::spawn(async move {
-            handle_client_messages(connection_clone, client_receiver).await
-        }));
-
-        let mut incoming_handlers: JoinSet<()> = JoinSet::new();
-
-        loop {
-            tokio::select! {
-                message_result = receiver.recv() => {
-                    match message_result {
-                        Some(Ok(Message::Response(response))) => {
-                            let mut connection = self.connection.lock().await;
-                            if let Err(error) = connection.handle_response(response) {
-                                warn!(%error, "error handling response");
-                            }
-                        }
-                        Some(Ok(message)) => {
-                            let connection = self.connection.clone();
-                            let service = Arc::clone(&self.service);
-                            let rpc_sender = self.rpc_sender.clone();
-                            incoming_handlers.spawn(async move {
-                                if let Err(e) = handle_incoming_message(connection, service, rpc_sender, message).await {
-                                    error!("Error handling incoming message: {}", e);
-                                }
-                            });
-                        }
-                        Some(Err(e)) => return Err(e),
-                        None => break,
-                    }
-                }
-                connected_result = &mut connected_task, if !connected_done => {
-                    connected_done = true;
-                    match connected_result {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => return Err(e),
-                        Err(source) => {
-                            return Err(RpcError::task_failed("connected callback", source));
-                        }
-                    }
-                }
-                Some(joined) = incoming_handlers.join_next(), if !incoming_handlers.is_empty() => {
-                    if let Err(e) = joined
-                        && !e.is_cancelled() {
-                            error!("Error joining incoming message handler: {}", e);
-                        }
-                }
-                else => {
-                    break;
-                }
-            }
-        }
-
-        connected_task.abort();
-        client_handler.abort();
-        incoming_handlers.abort_all();
-
-        while let Some(joined) = incoming_handlers.join_next().await {
-            if let Err(e) = joined
-                && !e.is_cancelled()
-            {
-                error!("Error joining incoming message handler: {}", e);
-            }
-        }
-
-        Ok(())
-    }
-}
-
 /// Handles a single incoming message (request, response, or notification).
 async fn handle_incoming_message<S, T>(
     connection: Arc<Mutex<RpcConnection<S>>>,
@@ -609,14 +490,17 @@ pub struct ConnectionRuntime<S, T: Connection>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    /// The connection handler that processes inbound and outbound messages.
-    handler: ConnectionHandler<S, T>,
+    /// The underlying RPC connection.
+    connection: Arc<Mutex<RpcConnection<S>>>,
+    /// The service implementation.
+    service: Arc<T>,
+    /// Sender for outgoing RPC messages. The service and callers get clones,
+    /// so all of them share one `msgid` counter.
+    rpc_sender: RpcSender,
     /// Messages decoded from the stream by the background reader.
     message_receiver: mpsc::Receiver<Result<Message>>,
     /// Client-side messages queued for the handler to send on the wire.
     client_receiver: mpsc::Receiver<ClientMessage>,
-    /// Sender exposed to callers for issuing requests and notifications.
-    rpc_sender: RpcSender,
     /// Shutdown handle for the background reader loop.
     shutdown_tx: watch::Sender<bool>,
 }
@@ -631,14 +515,13 @@ where
         let (connection, message_receiver) = RpcConnection::new(stream);
         let shutdown_tx = connection.shutdown_sender();
         let (sender, client_receiver) = mpsc::channel(100);
-        let rpc_sender = RpcSender::new(sender);
-        let handler = ConnectionHandler::new(connection, service, rpc_sender.clone());
 
         Self {
-            handler,
+            connection: Arc::new(Mutex::new(connection)),
+            service: Arc::new(service),
+            rpc_sender: RpcSender::new(sender),
             message_receiver,
             client_receiver,
-            rpc_sender,
             shutdown_tx,
         }
     }
@@ -657,12 +540,89 @@ where
     /// requested.
     pub async fn run(self) -> Result<()> {
         let Self {
-            handler,
-            message_receiver,
+            connection,
+            service,
+            rpc_sender,
+            mut message_receiver,
             client_receiver,
             ..
         } = self;
-        handler.run(message_receiver, client_receiver).await
+
+        // Run the connected handler concurrently so it can send messages
+        // immediately.
+        let connected_service = Arc::clone(&service);
+        let connected_sender = rpc_sender.clone();
+        let mut connected_task = AbortOnDrop::new(tokio::spawn(async move {
+            connected_service.connected(connected_sender).await
+        }));
+        let mut connected_done = false;
+
+        let client_handler = AbortOnDrop::new(tokio::spawn(handle_client_messages(
+            Arc::clone(&connection),
+            client_receiver,
+        )));
+
+        let mut incoming_handlers: JoinSet<()> = JoinSet::new();
+
+        loop {
+            tokio::select! {
+                message_result = message_receiver.recv() => {
+                    match message_result {
+                        Some(Ok(Message::Response(response))) => {
+                            let mut connection = connection.lock().await;
+                            if let Err(error) = connection.handle_response(response) {
+                                warn!(%error, "error handling response");
+                            }
+                        }
+                        Some(Ok(message)) => {
+                            let connection = Arc::clone(&connection);
+                            let service = Arc::clone(&service);
+                            let rpc_sender = rpc_sender.clone();
+                            incoming_handlers.spawn(async move {
+                                if let Err(e) = handle_incoming_message(connection, service, rpc_sender, message).await {
+                                    error!("Error handling incoming message: {}", e);
+                                }
+                            });
+                        }
+                        Some(Err(e)) => return Err(e),
+                        None => break,
+                    }
+                }
+                connected_result = &mut connected_task, if !connected_done => {
+                    connected_done = true;
+                    match connected_result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => return Err(e),
+                        Err(source) => {
+                            return Err(RpcError::task_failed("connected callback", source));
+                        }
+                    }
+                }
+                Some(joined) = incoming_handlers.join_next(), if !incoming_handlers.is_empty() => {
+                    if let Err(e) = joined
+                        && !e.is_cancelled() {
+                            error!("Error joining incoming message handler: {}", e);
+                        }
+                }
+                else => {
+                    break;
+                }
+            }
+        }
+
+        connected_task.abort();
+        client_handler.abort();
+        incoming_handlers.abort_all();
+
+        while let Some(joined) = incoming_handlers.join_next().await {
+            if let Err(e) = joined
+                && !e.is_cancelled()
+            {
+                error!("Error joining incoming message handler: {}", e);
+            }
+        }
+
+        Ok(())
     }
 }
 
